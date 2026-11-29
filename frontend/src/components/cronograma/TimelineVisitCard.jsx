@@ -168,7 +168,7 @@ export default function TimelineVisitCard({
         if (justResizedRef.current) return;
         onOpenEdit(visita);
       }}
-      title={`${hasConflict ? '⚠️ HORARIO SOLAPADO CON OTRA VISITA\n' : ''}${esApoyo ? '🤝 EN APOYO' : '👑 TITULAR'}\nTicket #${visita.contrato || visita.id_visita} - ${visita.cliente}\nHora: ${displayTimeLabel}${visita.adjustedByFinish ? ` (Programada: ${visita.preferencia_horaria || ''})` : ''}\n${esApoyo ? `Apoyando a: ${titularNombre}` : (visita.tecnico_apoyo ? `Con Apoyo: ${visita.tecnico_apoyo}` : 'Técnico Solo')}\nEstado: ${estado}\n${actionHint}`}
+      title={`${hasConflict ? '⚠️ HORARIO SOLAPADO CON OTRA VISITA\n' : ''}${esApoyo ? '🤝 EN APOYO' : '👑 TITULAR'}\nTicket #${visita.contrato || visita.id_visita} - ${visita.cliente}\nHora: ${displayTimeLabel}${(visita.adjustedByFinish || visita.adjustedByLive) ? ` (Programada: ${visita.preferencia_horaria || ''})` : ''}${(visita.realRouteMin !== null && visita.realRouteMin !== undefined) || (visita.realWorkMin !== null && visita.realWorkMin !== undefined) ? `\n⏱️ En sitio: ${visita.realWorkMin ?? visita.durationMin} min${visita.realRouteMin !== null && visita.realRouteMin !== undefined ? ` • 🚗 En ruta: ${visita.realRouteMin} min` : ''}` : ''}\n${esApoyo ? `Apoyando a: ${titularNombre}` : (visita.tecnico_apoyo ? `Con Apoyo: ${visita.tecnico_apoyo}` : 'Técnico Solo')}\nEstado: ${estado}\n${actionHint}`}
     >
       {/* MODO COMPACTO: Cuando el técnico tiene visitas simultáneas/solapadas divididas en sub-carriles */}
       {isCompact ? (

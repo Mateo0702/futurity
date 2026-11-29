@@ -16,7 +16,8 @@ export function parseRealTimeToMinutes(timeStr) {
 }
 
 // Extrae minuto de inicio (0-1440), duración y porcentajes horizontal (leftPct, widthPct)
-export function computeVisitTimes(v, startHour = 7, endHour = 21) {
+export function computeVisitTimes(v, startHour = 7, endHour = 21, options = {}) {
+  const { isToday = false, nowMin = null } = options || {};
   const totalMinutes = (endHour - startHour) * 60;
   let startMin = null;
   let endMin = null;
@@ -64,10 +65,14 @@ export function computeVisitTimes(v, startHour = 7, endHour = 21) {
   }
 
   // 2. Si la visita NO tiene un rango de texto explícito pero tiene ventana en BD (o fue arrastrada)
+  const prefUpper = String(v.preferencia_horaria || '').trim().toUpperCase();
+  const isCoordinar = prefUpper === '' || prefUpper.includes('COORDINAR') || prefUpper.includes('CUALQUIER');
   if (!hasExplicitRange && v.ventana_inicio_min && v.ventana_inicio_min > 0) {
     startMin = v.ventana_inicio_min;
     if (v.ventana_fin_min && v.ventana_fin_min > v.ventana_inicio_min) {
-      endMin = v.ventana_fin_min;
+      const dbDur = v.ventana_fin_min - v.ventana_inicio_min;
+      // Si es ventana abierta de COORDINAR (> 4h, ej: 08:00-18:00 = 600m), usar bloque estimado realista de 90 min
+      endMin = (isCoordinar && dbDur > 240) ? (startMin + 90) : v.ventana_fin_min;
     }
   }
 
@@ -104,33 +109,64 @@ export function computeVisitTimes(v, startHour = 7, endHour = 21) {
     endMin = startMin + durationMin;
   }
 
-  // 4. Si la visita ya está FINALIZADA y terminó antes de lo estimado, encoger al horario real
-  //    para liberar el hueco en el cronograma y evitar falsos solapamientos
+  // 4. Tiempos reales de campo (en ruta, inicio en sitio y fin real)
+  const enRutaMin = parseRealTimeToMinutes(v.hora_en_ruta);
+  const realIniMin = parseRealTimeToMinutes(v.hora_inicio_visita);
+  const realFinMin = parseRealTimeToMinutes(v.hora_fin_visita);
+
   let adjustedByFinish = false;
+  let adjustedByLive = false;
   let realFinStr = null;
+  let realWorkMin = null;
+  let realRouteMin = null;
   const estadoUpper = (v.estado || '').toUpperCase();
-  if (estadoUpper === 'FINALIZADA' && v.hora_fin_visita) {
-    const realFinMin = parseRealTimeToMinutes(v.hora_fin_visita);
-    const realIniMin = parseRealTimeToMinutes(v.hora_inicio_visita);
-    if (realFinMin !== null && realFinMin >= startHour * 60 && realFinMin <= endHour * 60) {
-      realFinStr = formatMinutesToTime(realFinMin);
-      if (realFinMin <= startMin && realIniMin !== null && realIniMin < realFinMin && realIniMin >= startHour * 60) {
-        // El técnico inició y terminó incluso antes del bloque originalmente estimado
-        startMin = realIniMin;
-        endMin = Math.max(startMin + 25, realFinMin);
-        durationMin = endMin - startMin;
-        adjustedByFinish = true;
-      } else if (realFinMin < endMin) {
-        // Terminó antes de la hora estimada de cierre -> reducir bloque
-        endMin = Math.max(startMin + 25, realFinMin);
-        durationMin = endMin - startMin;
-        adjustedByFinish = true;
-      }
+
+  if (enRutaMin !== null) {
+    if (realIniMin !== null && realIniMin >= enRutaMin) {
+      realRouteMin = realIniMin - enRutaMin;
+    } else if (isToday && estadoUpper === 'EN_RUTA' && nowMin !== null && nowMin >= enRutaMin) {
+      realRouteMin = nowMin - enRutaMin;
     }
   }
 
+  // Si ya está FINALIZADA, ajustar inicio Y fin reales (tanto si terminó antes como si se extendió después)
+  if (estadoUpper === 'FINALIZADA' && realFinMin !== null && realFinMin >= startHour * 60) {
+    const clampedFinMin = Math.min(realFinMin, endHour * 60);
+    realFinStr = formatMinutesToTime(realFinMin);
+
+    if (realIniMin !== null && realIniMin >= startHour * 60 && realIniMin <= realFinMin) {
+      const effectiveStart = (v._esApoyo && inicioApoyoMin && inicioApoyoMin > realIniMin && inicioApoyoMin < realFinMin)
+        ? inicioApoyoMin
+        : realIniMin;
+      startMin = Math.max(startHour * 60, Math.min(effectiveStart, endHour * 60 - 25));
+      realWorkMin = Math.max(0, realFinMin - effectiveStart);
+      endMin = Math.max(startMin + 25, clampedFinMin);
+      durationMin = endMin - startMin;
+      adjustedByFinish = true;
+    } else {
+      realWorkMin = Math.max(0, realFinMin - startMin);
+      endMin = Math.max(startMin + 25, clampedFinMin);
+      durationMin = endMin - startMin;
+      adjustedByFinish = true;
+    }
+  } else if (isToday && (estadoUpper === 'EN_SITIO' || estadoUpper === 'EN_PROGRESO') && nowMin !== null) {
+    // En progreso hoy: ajustar inicio si ya arrancó y estirar el fin en vivo si ya rebasó el estimado
+    if (realIniMin !== null && realIniMin >= startHour * 60 && realIniMin <= endHour * 60 - 25) {
+      const effectiveStart = (v._esApoyo && inicioApoyoMin && inicioApoyoMin > realIniMin)
+        ? inicioApoyoMin
+        : realIniMin;
+      startMin = effectiveStart;
+      realWorkMin = Math.max(0, nowMin - effectiveStart);
+    }
+    if (nowMin > endMin && nowMin > startMin) {
+      endMin = Math.min(endHour * 60, Math.max(startMin + 25, nowMin));
+      adjustedByLive = true;
+    }
+    durationMin = Math.max(25, endMin - startMin);
+  }
+
   // Limitar duración para que no sobrepase el final operativo del timeline (endHour * 60)
-  const minDur = adjustedByFinish ? 25 : 30;
+  const minDur = (adjustedByFinish || adjustedByLive) ? 25 : 30;
   const maxDur = Math.max(minDur, endHour * 60 - startMin);
   durationMin = Math.max(minDur, Math.min(durationMin, maxDur));
   const calculatedEndMin = startMin + durationMin;
@@ -143,15 +179,20 @@ export function computeVisitTimes(v, startHour = 7, endHour = 21) {
     startMin,
     endMin: calculatedEndMin,
     durationMin,
+    realWorkMin,
+    realRouteMin,
     leftPct,
     widthPct,
     adjustedByFinish,
+    adjustedByLive,
     realFinStr,
     displayTimeStr: adjustedByFinish
       ? `✓ ${formatMinutesToTime(startMin)} - ${realFinStr}`
-      : (v._esApoyo && inicioApoyoMin
-          ? `${formatMinutesToTime(startMin)} - ${formatMinutesToTime(calculatedEndMin)} (Apoyo)`
-          : (v.preferencia_horaria || `${formatMinutesToTime(startMin)} - ${formatMinutesToTime(calculatedEndMin)}`))
+      : adjustedByLive
+        ? `● ${formatMinutesToTime(startMin)} - ${formatMinutesToTime(calculatedEndMin)}`
+        : (v._esApoyo && inicioApoyoMin
+            ? `${formatMinutesToTime(startMin)} - ${formatMinutesToTime(calculatedEndMin)} (Apoyo)`
+            : (v.preferencia_horaria || `${formatMinutesToTime(startMin)} - ${formatMinutesToTime(calculatedEndMin)}`))
   };
 }
 
@@ -159,22 +200,31 @@ export function computeVisitTimes(v, startHour = 7, endHour = 21) {
  * Organiza las visitas de un técnico en sub-carriles para que NUNCA se monten una sobre otra.
  * Detecta si hay solapamientos reales y asigna índices de carril (laneIndex: 0, 1, 2...).
  */
-export function computeTechLanes(visitas = [], startHour = 7, endHour = 21, customLunch = null) {
+export function computeTechLanes(visitas = [], startHour = 7, endHour = 21, customLunch = null, options = {}) {
   if (!visitas || visitas.length === 0) {
-    const lunchOnly = computeLunchSlot([], startHour, endHour, customLunch);
+    const lunchOnly = computeLunchSlot([], startHour, endHour, customLunch, options);
     return {
       visitasConLayout: [],
       maxLanes: 1,
       rowHeight: 94,
       conflictCount: 0,
       lunchSlot: lunchOnly,
-      travelSegments: []
+      travelSegments: [],
+      workSummary: {
+        siteMinutesTotal: 0,
+        siteMinutesReal: 0,
+        siteMinutesPlanned: 0,
+        routeMinutesReal: 0,
+        routeSegmentsMin: 0,
+        hasRealSite: false,
+        hasRealRoute: false
+      }
     };
   }
 
   // 1. Calcular tiempos iniciales para cada visita
   const list = visitas.map(v => {
-    const times = computeVisitTimes(v, startHour, endHour);
+    const times = computeVisitTimes(v, startHour, endHour, options);
     return {
       ...v,
       ...times,
@@ -234,14 +284,47 @@ export function computeTechLanes(visitas = [], startHour = 7, endHour = 21, cust
     maxLanes
   }));
 
-  const computedLunch = computeLunchSlot(list, startHour, endHour, customLunch);
+  const computedLunch = computeLunchSlot(list, startHour, endHour, customLunch, options);
+  const travelSegments = computeTravelSegments(list, computedLunch, startHour, endHour, options);
+
+  // 5. Resumen operativo de horas en sitio vs horas en ruta
+  let siteMinutesReal = 0;
+  let siteMinutesPlanned = 0;
+  let routeMinutesReal = 0;
+  let hasRealSite = false;
+  let hasRealRoute = false;
+
+  list.forEach(v => {
+    if (v.realWorkMin !== null && v.realWorkMin !== undefined) {
+      siteMinutesReal += v.realWorkMin;
+      hasRealSite = true;
+    } else {
+      siteMinutesPlanned += v.durationMin || 0;
+    }
+    if (v.realRouteMin !== null && v.realRouteMin !== undefined) {
+      routeMinutesReal += v.realRouteMin;
+      hasRealRoute = true;
+    }
+  });
+
+  const routeSegmentsMin = travelSegments.reduce((acc, seg) => acc + (seg.durationMin || 0), 0);
+
   return {
     visitasConLayout,
     maxLanes,
     rowHeight,
     conflictCount,
     lunchSlot: computedLunch,
-    travelSegments: computeTravelSegments(list, computedLunch, startHour, endHour)
+    travelSegments,
+    workSummary: {
+      siteMinutesTotal: siteMinutesReal + siteMinutesPlanned,
+      siteMinutesReal,
+      siteMinutesPlanned,
+      routeMinutesReal,
+      routeSegmentsMin,
+      hasRealSite,
+      hasRealRoute
+    }
   };
 }
 
@@ -254,8 +337,12 @@ export function formatMinutesToTime(totalMin) {
 /**
  * Calcula el bloque dinámico o personalizado de almuerzo (movible) para un técnico.
  */
-export function computeLunchSlot(visitas = [], startHour = 7, endHour = 21, customLunch = null) {
-  const items = (visitas || []).map(v => ({ ...v, ...computeVisitTimes(v, startHour, endHour) }));
+export function computeLunchSlot(visitas = [], startHour = 7, endHour = 21, customLunch = null, options = {}) {
+  const items = (visitas || []).map(v =>
+    (v.startMin !== undefined && v.endMin !== undefined)
+      ? v
+      : { ...v, ...computeVisitTimes(v, startHour, endHour, options) }
+  );
   items.sort((a, b) => a.startMin - b.startMin);
 
   let lunchStartMin = null;
@@ -320,12 +407,16 @@ export function computeLunchSlot(visitas = [], startHour = 7, endHour = 21, cust
 /**
  * Detecta espacios entre visitas consecutivas para mostrar tiempos de traslado (🚗 X min)
  */
-export function computeTravelSegments(visitas = [], lunchSlot = null, startHour = 7, endHour = 21) {
+export function computeTravelSegments(visitas = [], lunchSlot = null, startHour = 7, endHour = 21, options = {}) {
   if (!visitas || visitas.length < 2) return [];
 
   const totalMinutes = (endHour - startHour) * 60;
   const sorted = [...visitas]
-    .map(v => ({ ...v, ...computeVisitTimes(v, startHour, endHour) }))
+    .map(v => (
+      (v.startMin !== undefined && v.endMin !== undefined)
+        ? v
+        : { ...v, ...computeVisitTimes(v, startHour, endHour, options) }
+    ))
     .sort((a, b) => a.startMin - b.startMin);
 
   const segments = [];

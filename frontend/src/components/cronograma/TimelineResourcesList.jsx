@@ -27,6 +27,13 @@ export default function TimelineResourcesList({
     return gradients[idx % gradients.length];
   };
 
+  const formatHm = (mins) => {
+    const m = Math.max(0, Math.round(mins || 0));
+    const h = Math.floor(m / 60);
+    const rem = m % 60;
+    return h > 0 ? `${h}h ${rem}m` : `${rem}m`;
+  };
+
   return (
     <div className="crono-resources-col">
       <div className="crono-resources-header">
@@ -43,27 +50,41 @@ export default function TimelineResourcesList({
         const hasEnRuta = visitas.some(v => v.estado === 'EN_RUTA');
         const hasEnSitio = visitas.some(v => v.estado === 'EN_SITIO' || v.estado === 'EN_PROGRESO');
 
-        // Cálculo de horas reales programadas (jornada de 8 horas = 480 min)
-        const totalMinutes = visitas.reduce((acc, v) => {
-          if (v.ventana_inicio_min && v.ventana_fin_min && v.ventana_fin_min > v.ventana_inicio_min) {
-            return acc + (v.ventana_fin_min - v.ventana_inicio_min);
-          }
-          if (v.preferencia_horaria) {
-            const match = String(v.preferencia_horaria).match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|a|hasta|\/)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
-            if (match) {
-              let h1 = parseInt(match[1], 10);
-              const m1 = match[2] ? parseInt(match[2], 10) : 0;
-              let h2 = parseInt(match[4], 10);
-              const m2 = match[5] ? parseInt(match[5], 10) : 0;
-              if (h2 < h1 || (h2 >= 1 && h2 <= 7 && h1 >= 8)) h2 += 12;
-              return acc + Math.max(30, (h2 * 60 + m2) - (h1 * 60 + m1));
-            }
-          }
-          return acc + 90;
-        }, 0);
+        // Datos de sub-carriles, solapamientos y resumen real calculado en el Gantt
+        const layout = (techLayoutMap && techLayoutMap[t.nombre]) || { maxLanes: 1, rowHeight: 94, conflictCount: 0, workSummary: null };
+        const rowHeight = layout.rowHeight || 94;
+        const hasConflict = (layout.conflictCount || 0) > 0 || layout.maxLanes > 1;
+        const ws = layout.workSummary;
+
+        const totalMinutes = ws
+          ? ws.siteMinutesTotal
+          : (layout.visitasConLayout || []).reduce((acc, v) => acc + (v.realWorkMin ?? v.durationMin ?? 90), 0);
 
         const totalHours = (totalMinutes / 60).toFixed(1).replace('.0', '');
         const apoyosCount = visitas.filter(v => v._esApoyo).length;
+
+        // Tooltip detallado: Horas en sitio vs Horas en ruta
+        let workTooltip = `Sin visitas asignadas — ${t.nombre}`;
+        if (count > 0 && ws) {
+          const siteHoursStr = (ws.siteMinutesTotal / 60).toFixed(1).replace('.0', '');
+          const lineaSitio = (ws.hasRealSite && ws.siteMinutesPlanned > 0)
+            ? `⏱️ En sitio: ${siteHoursStr}h (Real: ${formatHm(ws.siteMinutesReal)} • Pendiente: ${formatHm(ws.siteMinutesPlanned)})`
+            : ws.hasRealSite
+              ? `⏱️ En sitio (real): ${siteHoursStr}h (${formatHm(ws.siteMinutesReal)})`
+              : `⏱️ En sitio (programado): ${siteHoursStr}h (${formatHm(ws.siteMinutesTotal)})`;
+
+          const routeRefMin = ws.hasRealRoute ? ws.routeMinutesReal : ws.routeSegmentsMin;
+          const routeHoursStr = (routeRefMin / 60).toFixed(1).replace('.0', '');
+          const lineaRuta = ws.hasRealRoute
+            ? `🚗 En ruta (real): ${routeHoursStr}h (${formatHm(ws.routeMinutesReal)})`
+            : `🚗 En ruta / traslados (est.): ${routeHoursStr}h (${formatHm(ws.routeSegmentsMin)})`;
+
+          const totalOperativoMin = ws.siteMinutesTotal + routeRefMin;
+          const totalOperativoStr = (totalOperativoMin / 60).toFixed(1).replace('.0', '');
+          const lineaTotal = `📊 Total (${ws.hasRealRoute ? 'Sitio + Ruta' : 'Estimado'}): ${totalOperativoStr}h (${formatHm(totalOperativoMin)})`;
+
+          workTooltip = `Resumen de Jornada — ${t.nombre}\n${lineaSitio}\n${lineaRuta}\n${lineaTotal}`;
+        }
 
         let statusColor = '#10b981'; // Libre / Verde
         let statusText = 'Libre';
@@ -84,14 +105,10 @@ export default function TimelineResourcesList({
         // Carga porcentual de 8 horas
         const loadPct = Math.min((totalMinutes / 480) * 100, 100);
 
-        // Datos de sub-carriles y solapamientos
-        const layout = (techLayoutMap && techLayoutMap[t.nombre]) || { maxLanes: 1, rowHeight: 94, conflictCount: 0 };
-        const rowHeight = layout.rowHeight || 94;
-        const hasConflict = (layout.conflictCount || 0) > 0 || layout.maxLanes > 1;
-
         return (
           <div
             key={t.id_tecnico || t.nombre}
+            title={workTooltip}
             className={`crono-resource-row ${dragOverTecnico === t.nombre ? 'is-drag-target' : ''} ${hasOverdue ? 'has-overdue' : ''} ${hasConflict ? 'has-conflict' : ''}`}
             style={{
               height: `${rowHeight}px`,
@@ -196,7 +213,7 @@ export default function TimelineResourcesList({
             </div>
 
             {/* Medidor de carga */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px' }}>
+            <div title={workTooltip} style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px', cursor: 'help' }}>
               <div className="crono-workload-bar">
                 <div
                   className="crono-workload-fill"

@@ -240,13 +240,14 @@ export default function CronogramaTimeline({
   // Distribución automática en sub-carriles para evitar que visitas se monten una sobre otra
   const techLayoutMap = useMemo(() => {
     const layout = {};
+    const nowMin = isToday ? (now.getHours() * 60 + now.getMinutes()) : null;
     tecnicosVisibles.forEach(t => {
       const list = visitasPorTecnico[t.nombre] || [];
       const cLunch = customLunches[t.nombre] || null;
-      layout[t.nombre] = computeTechLanes(list, 7, 21, cLunch);
+      layout[t.nombre] = computeTechLanes(list, 7, 21, cLunch, { isToday, nowMin });
     });
     return layout;
-  }, [visitasPorTecnico, tecnicosVisibles, customLunches]);
+  }, [visitasPorTecnico, tecnicosVisibles, customLunches, isToday, now]);
 
   // Guardar / mover / ocultar bloque de almuerzo de un técnico (optimista + BD)
   const handleSaveLunch = async (techNombre, inicioMin, finMin, oculto = false) => {
