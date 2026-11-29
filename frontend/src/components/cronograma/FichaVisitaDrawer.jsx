@@ -1,4 +1,10 @@
 import React, { useState, useEffect } from 'react';
+import { parseRealTimeToMinutes, formatMinutesToTime } from './timelineLayoutHelper';
+
+const formatHoraCampo = (val) => {
+  const mins = parseRealTimeToMinutes(val);
+  return mins !== null ? formatMinutesToTime(mins) : '';
+};
 
 export default function FichaVisitaDrawer({
   isOpen,
@@ -973,11 +979,16 @@ export default function FichaVisitaDrawer({
                 <strong style={{ color: '#d97706', fontSize: '0.88rem' }}>
                   ⏰ {visita.preferencia_horaria || 'Flexible en el transcurso del día'}
                 </strong>
-                {visita.estado === 'FINALIZADA' && visita.hora_fin_visita && (
-                  <div style={{ fontSize: '0.74rem', color: '#059669', fontWeight: 700, marginTop: '3px' }}>
-                    ✅ Cierre real: {String(visita.hora_inicio_visita || '').slice(0, 5) ? `${String(visita.hora_inicio_visita).slice(0, 5)} - ` : ''}{String(visita.hora_fin_visita).slice(0, 5)}
-                  </div>
-                )}
+                {visita.estado === 'FINALIZADA' && visita.hora_fin_visita && (() => {
+                  const iniStr = formatHoraCampo(visita.hora_inicio_visita);
+                  const finStr = formatHoraCampo(visita.hora_fin_visita);
+                  if (!finStr) return null;
+                  return (
+                    <div style={{ fontSize: '0.74rem', color: '#059669', fontWeight: 700, marginTop: '3px' }}>
+                      ✅ Cierre real: {iniStr ? `${iniStr} - ` : ''}{finStr}
+                    </div>
+                  );
+                })()}
 
                 {visita.estado !== 'FINALIZADA' && visita.estado !== 'CANCELADA' && (
                   <div style={{ marginTop: '8px', padding: '8px 10px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
