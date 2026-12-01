@@ -5241,7 +5241,9 @@ def editar_visita(id_visita):
             query = """
                 UPDATE visitas_tecnicas 
                 SET cliente = %s, contrato = %s, telefonos = %s, sector = %s, direccion = %s,
-                    latitud = %s, longitud = %s, preferencia_horaria = %s, servicio = %s,
+                    latitud = %s, longitud = %s, preferencia_horaria = %s,
+                    horario_comprometido = COALESCE(NULLIF(horario_comprometido, ''), %s),
+                    servicio = %s,
                     velocidad_mbps = %s, problema = %s, observacion_callcenter = %s,
                     informacion_tecnico = %s, fecha_programada = %s, estado = %s,
                     tecnico_principal = %s, tecnico_apoyo = %s, ventana_inicio_min = %s, ventana_fin_min = %s,
@@ -5251,7 +5253,7 @@ def editar_visita(id_visita):
                 WHERE id_visita = %s
             """
             cursor.execute(query, (
-                cliente, contrato, telefonos, sector, direccion, lat, lon, preferencia, servicio,
+                cliente, contrato, telefonos, sector, direccion, lat, lon, preferencia, preferencia, servicio,
                 velocidad_mbps, problema, obs_call, informacion_tecnico, fecha_prog, estado,
                 tecnico_principal, tecnico_apoyo, ventana_inicio, ventana_fin, id_visita
             ))
@@ -5259,14 +5261,16 @@ def editar_visita(id_visita):
             query = """
                 UPDATE visitas_tecnicas 
                 SET cliente = %s, contrato = %s, telefonos = %s, sector = %s, direccion = %s,
-                    latitud = %s, longitud = %s, preferencia_horaria = %s, servicio = %s,
+                    latitud = %s, longitud = %s, preferencia_horaria = %s,
+                    horario_comprometido = COALESCE(NULLIF(horario_comprometido, ''), %s),
+                    servicio = %s,
                     velocidad_mbps = %s, problema = %s, observacion_callcenter = %s,
                     informacion_tecnico = %s, fecha_programada = %s, estado = %s,
                     tecnico_principal = %s, tecnico_apoyo = %s, ventana_inicio_min = %s, ventana_fin_min = %s
                 WHERE id_visita = %s
             """
             cursor.execute(query, (
-                cliente, contrato, telefonos, sector, direccion, lat, lon, preferencia, servicio,
+                cliente, contrato, telefonos, sector, direccion, lat, lon, preferencia, preferencia, servicio,
                 velocidad_mbps, problema, obs_call, informacion_tecnico, fecha_prog, estado,
                 tecnico_principal, tecnico_apoyo, ventana_inicio, ventana_fin, id_visita
             ))

@@ -646,16 +646,16 @@ def api_v2_create_visita():
         token_rastreo_nuevo = secrets.token_hex(16)
         query = """
             INSERT INTO visitas_tecnicas 
-            (creado_por, tecnico_principal, tecnico_apoyo, fecha_programada, preferencia_horaria, 
+            (creado_por, tecnico_principal, tecnico_apoyo, fecha_programada, preferencia_horaria, horario_comprometido,
             empresa, contrato, cliente, telefonos, sector, direccion, 
             servicio, velocidad_mbps, problema, observacion_callcenter, informacion_tecnico, 
             ventana_inicio_min, ventana_fin_min, estado, prioridad,
             es_instalacion, producto, tipo_instalacion, vendedor, recibido_coordinacion,
             latitud, longitud, token_rastreo)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDIENTE', %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDIENTE', %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """
         valores = (
-            creado_por, tecnico_principal, tecnico_apoyo, fecha_programada, preferencia,
+            creado_por, tecnico_principal, tecnico_apoyo, fecha_programada, preferencia, preferencia,
             empresa, contrato, cliente, telefonos, sector, direccion_completa,
             servicio, velocidad_mbps, problema, observacion_callcenter, informacion_tecnico,
             ventana_inicio, ventana_fin, prioridad,

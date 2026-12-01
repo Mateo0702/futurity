@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { calculateOverdueMinutes } from './telegramAlertHelper';
-import { formatMinutesToTime } from './timelineLayoutHelper';
+import { formatMinutesToTime, getHorarioModificadoInfo } from './timelineLayoutHelper';
 
 export default function TimelineVisitCard({
   visita,
@@ -33,6 +33,7 @@ export default function TimelineVisitCard({
   const isOverdue = overdueMin > 0;
   const esApoyo = !!visita._esApoyo;
   const titularNombre = visita._titularNombre || visita.tecnico_principal;
+  const { isModified: isHorarioModificado, horarioPactado } = getHorarioModificadoInfo(visita);
 
   // Detección: El técnico cerró solicitando Cambio de FO
   const solUpper = (visita.solucion_tecnico || '').toUpperCase();
@@ -70,6 +71,9 @@ export default function TimelineVisitCard({
       contrato: visita.contrato,
       cliente: visita.cliente,
       preferencia_horaria: visita.preferencia_horaria,
+      horario_comprometido: visita.horario_comprometido || visita.preferencia_horaria || '',
+      startMin: visita.startMin,
+      endMin: visita.endMin,
       durationMin: visita.durationMin || 90,
       grabOffsetX: grabOffsetX
     };
@@ -168,7 +172,7 @@ export default function TimelineVisitCard({
         if (justResizedRef.current) return;
         onOpenEdit(visita);
       }}
-      title={`${hasConflict ? '⚠️ HORARIO SOLAPADO CON OTRA VISITA\n' : ''}${esApoyo ? '🤝 EN APOYO' : '👑 TITULAR'}\nTicket #${visita.contrato || visita.id_visita} - ${visita.cliente}\nHora: ${displayTimeLabel}${(visita.adjustedByFinish || visita.adjustedByLive) ? ` (Programada: ${visita.preferencia_horaria || ''})` : ''}${(visita.realRouteMin !== null && visita.realRouteMin !== undefined) || (visita.realWorkMin !== null && visita.realWorkMin !== undefined) ? `\n⏱️ En sitio: ${visita.realWorkMin ?? visita.durationMin} min${visita.realRouteMin !== null && visita.realRouteMin !== undefined ? ` • 🚗 En ruta: ${visita.realRouteMin} min` : ''}` : ''}\n${esApoyo ? `Apoyando a: ${titularNombre}` : (visita.tecnico_apoyo ? `Con Apoyo: ${visita.tecnico_apoyo}` : 'Técnico Solo')}\nEstado: ${estado}\n${actionHint}`}
+      title={`${hasConflict ? '⚠️ HORARIO SOLAPADO CON OTRA VISITA\n' : ''}${esApoyo ? '🤝 EN APOYO' : '👑 TITULAR'}\nTicket #${visita.contrato || visita.id_visita} - ${visita.cliente}\nHora: ${displayTimeLabel}${(visita.adjustedByFinish || visita.adjustedByLive) ? ` (Programada: ${visita.preferencia_horaria || ''})` : ''}${isHorarioModificado ? `\n📌 Pactado con cliente: ${horarioPactado}` : ''}${(visita.realRouteMin !== null && visita.realRouteMin !== undefined) || (visita.realWorkMin !== null && visita.realWorkMin !== undefined) ? `\n⏱️ En sitio: ${visita.realWorkMin ?? visita.durationMin} min${visita.realRouteMin !== null && visita.realRouteMin !== undefined ? ` • 🚗 En ruta: ${visita.realRouteMin} min` : ''}` : ''}\n${esApoyo ? `Apoyando a: ${titularNombre}` : (visita.tecnico_apoyo ? `Con Apoyo: ${visita.tecnico_apoyo}` : 'Técnico Solo')}\nEstado: ${estado}\n${actionHint}`}
     >
       {/* MODO COMPACTO: Cuando el técnico tiene visitas simultáneas/solapadas divididas en sub-carriles */}
       {isCompact ? (
@@ -190,6 +194,11 @@ export default function TimelineVisitCard({
               {hasConflict && (
                 <span className="crono-mini-badge conflict" title="Solapado con otra visita a la misma hora">
                   <i className="fa-solid fa-bolt"></i> SOLAPADO
+                </span>
+              )}
+              {isHorarioModificado && (
+                <span className="crono-mini-badge" style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d' }} title={`Movida · Pactado con cliente: ${horarioPactado}`}>
+                  📌
                 </span>
               )}
               {esApoyo && (
@@ -247,6 +256,24 @@ export default function TimelineVisitCard({
               {hasConflict && (
                 <span className="crono-mini-badge conflict" title="Conflicto horario con otra visita">
                   <i className="fa-solid fa-bolt"></i> SOLAPADO
+                </span>
+              )}
+
+              {isHorarioModificado && (
+                <span
+                  style={{
+                    background: '#fef3c7',
+                    color: '#92400e',
+                    border: '1px solid #fcd34d',
+                    fontSize: '0.6rem',
+                    fontWeight: 800,
+                    padding: '1px 5px',
+                    borderRadius: '4px',
+                    whiteSpace: 'nowrap'
+                  }}
+                  title={`Movida de su horario pactado con el cliente: ${horarioPactado}`}
+                >
+                  📌 Pact: {horarioPactado}
                 </span>
               )}
 

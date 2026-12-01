@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { parseRealTimeToMinutes, formatMinutesToTime } from './timelineLayoutHelper';
+import { parseRealTimeToMinutes, formatMinutesToTime, getHorarioModificadoInfo } from './timelineLayoutHelper';
 
 const formatHoraCampo = (val) => {
   const mins = parseRealTimeToMinutes(val);
@@ -10,6 +10,7 @@ export default function FichaVisitaDrawer({
   isOpen,
   onClose,
   visita,
+  initialAction = null,
   token,
   tecnicos = [],
   onRefresh,
@@ -61,17 +62,17 @@ export default function FichaVisitaDrawer({
     return `${y}-${m}-${day}`;
   };
 
-  // Reset al cambiar de visita o abrir
+  // Reset al abrir o cambiar de visita (no limpiar feedback si solo se refrescó la misma visita)
   useEffect(() => {
-    if (visita) {
-      setActiveAction(null);
+    if (isOpen && visita) {
+      setActiveAction(initialAction || null);
       setActionFeedback(null);
       setIsSubmitting(false);
 
       const manana = getTomorrowStr();
       setReagendarFecha(manana);
       setReagendarPrioridad(visita.prioridad || 'MEDIA');
-      setReagendarMotivo('');
+      setReagendarMotivo(initialAction === 'reagendar' ? 'Cliente no puede recibir en el nuevo horario' : '');
 
       setCancelarEstado('CANCELADA');
       setCancelarMotivo('');
@@ -81,7 +82,7 @@ export default function FichaVisitaDrawer({
       setFoTecnico('NO TECNICO');
       setFoObs('Coordinado por asesor tras revisión técnica. Trabajo a realizar: CAMBIO DE FO.');
     }
-  }, [visita, isOpen]);
+  }, [visita?.id_visita, isOpen, initialAction]);
 
   if (!isOpen || !visita) return null;
 
@@ -154,6 +155,32 @@ export default function FichaVisitaDrawer({
     } catch (err) {
       console.error("Error al extender horario:", err);
       setActionFeedback({ type: 'error', message: 'Error de conexión al extender el horario.' });
+    } finally {
+      setExtendingDuration(false);
+    }
+  };
+
+  // Restaurar horario pactado originalmente con el cliente
+  const handleRestaurarHorario = async () => {
+    setExtendingDuration(true);
+    setActionFeedback(null);
+    try {
+      const res = await fetch(`/api/visitas/${visita.id_visita}/restaurar_horario`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+      const data = await res.json();
+      if (data.status === 'success') {
+        setActionFeedback({ type: 'success', message: data.message || 'Horario pactado restaurado con éxito.' });
+        if (onRefresh) onRefresh();
+      } else {
+        setActionFeedback({ type: 'error', message: data.message || 'No se pudo restaurar el horario pactado.' });
+      }
+    } catch (err) {
+      console.error("Error al restaurar horario:", err);
+      setActionFeedback({ type: 'error', message: 'Error de conexión al restaurar el horario.' });
     } finally {
       setExtendingDuration(false);
     }
@@ -975,10 +1002,54 @@ export default function FichaVisitaDrawer({
                 </strong>
               </div>
               <div style={{ gridColumn: 'span 2', paddingTop: '6px', borderTop: '1px dashed #e2e8f0' }}>
-                <span style={{ display: 'block', fontSize: '0.72rem', color: 'var(--sidebar-text)' }}>Horario Estimado:</span>
+                <span style={{ display: 'block', fontSize: '0.72rem', color: 'var(--sidebar-text)' }}>Horario Actual en Cronograma:</span>
                 <strong style={{ color: '#d97706', fontSize: '0.88rem' }}>
                   ⏰ {visita.preferencia_horaria || 'Flexible en el transcurso del día'}
                 </strong>
+
+                {(() => {
+                  const { isModified, horarioPactado } = getHorarioModificadoInfo(visita);
+                  if (!isModified) return null;
+                  return (
+                    <div style={{
+                      marginTop: '6px',
+                      padding: '8px 10px',
+                      borderRadius: '10px',
+                      background: '#fffbeb',
+                      border: '1px solid #fcd34d',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      flexWrap: 'wrap'
+                    }}>
+                      <div style={{ fontSize: '0.75rem', color: '#92400e', fontWeight: 700 }}>
+                        📌 Pactado con cliente: <strong>{horarioPactado}</strong>
+                      </div>
+                      {visita.estado !== 'FINALIZADA' && visita.estado !== 'CANCELADA' && (
+                        <button
+                          type="button"
+                          disabled={extendingDuration}
+                          onClick={handleRestaurarHorario}
+                          style={{
+                            background: '#ffffff',
+                            border: '1px solid #f59e0b',
+                            color: '#b45309',
+                            padding: '4px 9px',
+                            borderRadius: '7px',
+                            fontSize: '0.72rem',
+                            fontWeight: 800,
+                            cursor: extendingDuration ? 'not-allowed' : 'pointer'
+                          }}
+                          title={`Volver al horario original pactado (${horarioPactado})`}
+                        >
+                          ↩️ Restaurar pactado
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 {visita.estado === 'FINALIZADA' && visita.hora_fin_visita && (() => {
                   const iniStr = formatHoraCampo(visita.hora_inicio_visita);
                   const finStr = formatHoraCampo(visita.hora_fin_visita);
@@ -989,6 +1060,18 @@ export default function FichaVisitaDrawer({
                     </div>
                   );
                 })()}
+
+                {visita.historial_movimientos && (
+                  <div style={{ marginTop: '8px', padding: '7px 9px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                    <span style={{ display: 'block', fontSize: '0.68rem', fontWeight: 800, color: '#64748b', marginBottom: '3px' }}>
+                      <i className="fa-solid fa-clock-rotate-left" style={{ marginRight: '4px' }}></i>
+                      Historial de cambios de horario / técnico:
+                    </span>
+                    <div style={{ fontSize: '0.71rem', color: '#475569', whiteSpace: 'pre-line', lineHeight: 1.4, maxHeight: '72px', overflowY: 'auto' }}>
+                      {visita.historial_movimientos}
+                    </div>
+                  </div>
+                )}
 
                 {visita.estado !== 'FINALIZADA' && visita.estado !== 'CANCELADA' && (
                   <div style={{ marginTop: '8px', padding: '8px 10px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>

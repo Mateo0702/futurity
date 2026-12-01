@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import './cronograma.css';
 import TimelineHeader from './TimelineHeader';
 import TimelineResourcesList from './TimelineResourcesList';
@@ -7,7 +7,13 @@ import UnassignedBacklogDrawer from './UnassignedBacklogDrawer';
 import ModalAsignacionDoble from './ModalAsignacionDoble';
 import FichaVisitaDrawer from './FichaVisitaDrawer';
 import { calculateOverdueMinutes } from './telegramAlertHelper';
-import { computeTechLanes, computeVisitTimes, formatMinutesToTime } from './timelineLayoutHelper';
+import {
+  computeTechLanes,
+  computeVisitTimes,
+  formatMinutesToTime,
+  isCoordinarHorario,
+  stripApoyoTag
+} from './timelineLayoutHelper';
 
 export default function CronogramaTimeline({
   visitas = [],
@@ -29,8 +35,12 @@ export default function CronogramaTimeline({
   const [backlogOpen, setBacklogOpen] = useState(false);
   const [selectedVisitForModal, setSelectedVisitForModal] = useState(null);
   const [selectedVisitForFicha, setSelectedVisitForFicha] = useState(null);
+  const [fichaInitialAction, setFichaInitialAction] = useState(null);
   const [dragOverTecnico, setDragOverTecnico] = useState(null);
   const [customLunches, setCustomLunches] = useState({});
+  const [pendingMoveConfirm, setPendingMoveConfirm] = useState(null);
+  const [undoMoveToast, setUndoMoveToast] = useState(null);
+  const undoTimerRef = useRef(null);
 
   // Mantener localVisitas sincronizado cuando se recargan las visitas del servidor
   useEffect(() => {
@@ -334,15 +344,34 @@ export default function CronogramaTimeline({
     }
   };
 
-  // Manejador de Drop desde Timeline o Backlog con actualización optimista inmediata (0ms de retraso)
-  const handleDropVisit = async (payload) => {
-    const visitaTarget = localVisitas.find(v => v.id_visita === payload.id_visita);
-    if (visitaTarget) {
-      const est = (visitaTarget.estado || '').toUpperCase();
-      if (est === 'FINALIZADA' || est === 'EN_SITIO' || est === 'EN_PROGRESO') {
-        return;
-      }
+  const openWhatsAppCambioHorario = (visita, nuevoHorario) => {
+    const rawTel = String(visita?.telefonos || '').split(/[\/,\s-]+/)[0].replace(/\D/g, '');
+    let telWa = rawTel;
+    if (telWa.length === 10 && telWa.startsWith('0')) {
+      telWa = '593' + telWa.slice(1);
+    } else if (telWa.length === 9 && !telWa.startsWith('593')) {
+      telWa = '593' + telWa;
     }
+    if (!telWa || telWa.length < 9) {
+      alert('El cliente no tiene un número celular válido registrado para WhatsApp.');
+      return;
+    }
+    const horarioLimpio = stripApoyoTag(nuevoHorario);
+    const msg = `Hola ${visita.cliente || 'estimado cliente'}, le saludamos de *Futurity* respecto a su visita técnica (#${visita.contrato || visita.id_visita}). Le informamos que su horario de atención fue ajustado para hoy en la franja *${horarioLimpio}*. ¿Nos confirma por favor si podrá recibirnos en ese horario?`;
+    window.open(`https://wa.me/${telWa}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
+  };
+
+  // Ejecuta el movimiento en backend y guarda snapshot para poder deshacer en 1 clic
+  const executeMoveVisit = async (payload, visitaTarget, { isUndo = false, openWhatsApp = false } = {}) => {
+    const prevSnapshot = visitaTarget ? {
+      id_visita: visitaTarget.id_visita,
+      nuevo_tecnico: visitaTarget.tecnico_principal || 'NO TECNICO',
+      tecnico_apoyo: visitaTarget.tecnico_apoyo || '',
+      hora_inicio_apoyo: visitaTarget.hora_inicio_apoyo || '',
+      nueva_preferencia_horaria: visitaTarget.preferencia_horaria || '',
+      ventana_inicio_min: visitaTarget.ventana_inicio_min || 0,
+      ventana_fin_min: visitaTarget.ventana_fin_min || 0
+    } : null;
 
     // 1. Actualización optimista inmediata en la UI para respuesta instantánea y fluida
     setLocalVisitas(prev => prev.map(v => {
@@ -352,6 +381,7 @@ export default function CronogramaTimeline({
           tecnico_principal: payload.nuevo_tecnico,
           tecnico_apoyo: payload.tecnico_apoyo || '',
           hora_inicio_apoyo: payload.hora_inicio_apoyo !== undefined ? payload.hora_inicio_apoyo : v.hora_inicio_apoyo,
+          horario_comprometido: v.horario_comprometido || v.preferencia_horaria || '',
           preferencia_horaria: payload.nueva_preferencia_horaria || v.preferencia_horaria,
           ventana_inicio_min: payload.ventana_inicio_min,
           ventana_fin_min: payload.ventana_fin_min
@@ -381,6 +411,24 @@ export default function CronogramaTimeline({
 
       const data = await res.json();
       if (data.status === 'success' || data.status === 'ok') {
+        if (!isUndo && prevSnapshot && visitaTarget) {
+          if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+          setUndoMoveToast({
+            visita: visitaTarget,
+            prevSnapshot,
+            newHorario: stripApoyoTag(payload.nueva_preferencia_horaria || visitaTarget.preferencia_horaria),
+            newTech: payload.nuevo_tecnico
+          });
+          undoTimerRef.current = setTimeout(() => {
+            setUndoMoveToast(null);
+          }, 8000);
+        } else if (isUndo) {
+          setUndoMoveToast(null);
+        }
+
+        if (openWhatsApp && visitaTarget) {
+          openWhatsAppCambioHorario(visitaTarget, payload.nueva_preferencia_horaria || visitaTarget.preferencia_horaria);
+        }
         onRefresh();
       } else {
         alert("Error al mover visita: " + (data.message || ''));
@@ -389,7 +437,50 @@ export default function CronogramaTimeline({
     } catch (e) {
       console.error("Error en drag & drop de visita:", e);
       alert("Error de conexión al actualizar el cronograma.");
+      onRefresh();
     }
+  };
+
+  // Manejador de Drop desde Timeline o Backlog (con confirmación si mueve una hora fija pactada)
+  const handleDropVisit = async (payload) => {
+    const visitaTarget = localVisitas.find(v => v.id_visita === payload.id_visita);
+    if (!visitaTarget) return;
+
+    const est = (visitaTarget.estado || '').toUpperCase();
+    if (est === 'FINALIZADA' || est === 'EN_SITIO' || est === 'EN_PROGRESO') {
+      return;
+    }
+
+    const prevTimes = computeVisitTimes(visitaTarget, 7, 21);
+    const oldStart = prevTimes.startMin;
+    const oldEnd = prevTimes.endMin;
+    const newStart = payload.ventana_inicio_min || 0;
+    const newEnd = payload.ventana_fin_min || 0;
+
+    const timeChanged = newStart > 0 && (Math.abs(newStart - oldStart) >= 5 || Math.abs(newEnd - oldEnd) >= 5);
+    const techChanged = (payload.nuevo_tecnico || '') !== (visitaTarget.tecnico_principal || '');
+    if (!timeChanged && !techChanged) return;
+
+    // Verificar si la visita tenía un horario fijo acordado (no COORDINAR/FLEXIBLE)
+    const oldPrefClean = stripApoyoTag(visitaTarget.preferencia_horaria);
+    const pactadoClean = stripApoyoTag(visitaTarget.horario_comprometido || visitaTarget.preferencia_horaria);
+    const hasFixedCommittedHour = !isCoordinarHorario(visitaTarget.preferencia_horaria) || !isCoordinarHorario(pactadoClean);
+
+    if (timeChanged && hasFixedCommittedHour) {
+      setPendingMoveConfirm({
+        payload,
+        visita: visitaTarget,
+        pactado: pactadoClean,
+        oldPref: oldPrefClean || `${formatMinutesToTime(oldStart)} - ${formatMinutesToTime(oldEnd)}`,
+        newPref: stripApoyoTag(payload.nueva_preferencia_horaria),
+        oldTech: visitaTarget.tecnico_principal || 'Sin asignar',
+        newTech: payload.nuevo_tecnico,
+        techChanged
+      });
+      return;
+    }
+
+    await executeMoveVisit(payload, visitaTarget);
   };
 
   // Manejador para confirmar asignación desde Modal (doble técnico)
@@ -493,7 +584,10 @@ export default function CronogramaTimeline({
           onDropVisit={handleDropVisit}
           onSaveLunch={handleSaveLunch}
           onResizeVisit={handleResizeVisit}
-          onOpenEdit={(v) => setSelectedVisitForFicha(v)}
+          onOpenEdit={(v) => {
+            setFichaInitialAction(null);
+            setSelectedVisitForFicha(v);
+          }}
         />
       </div>
 
@@ -502,19 +596,27 @@ export default function CronogramaTimeline({
         isOpen={backlogOpen}
         onClose={() => setBacklogOpen(false)}
         visitas={localVisitas}
-        onOpenAssignModal={(v) => setSelectedVisitForFicha(v)}
+        onOpenAssignModal={(v) => {
+          setFichaInitialAction(null);
+          setSelectedVisitForFicha(v);
+        }}
       />
 
       {/* Ficha Operativa Lateral (Slide-over Drawer) con Toda la Información Técnica */}
       <FichaVisitaDrawer
         isOpen={!!selectedVisitForFicha}
-        onClose={() => setSelectedVisitForFicha(null)}
+        onClose={() => {
+          setSelectedVisitForFicha(null);
+          setFichaInitialAction(null);
+        }}
         visita={selectedVisitForFicha}
+        initialAction={fichaInitialAction}
         token={token}
         tecnicos={tecnicos}
         onRefresh={onRefresh}
         onOpenAssignCuadrilla={(v) => {
           setSelectedVisitForFicha(null);
+          setFichaInitialAction(null);
           setSelectedVisitForModal(v);
         }}
         onOpenEditModal={onOpenEditModal}
@@ -528,6 +630,217 @@ export default function CronogramaTimeline({
         tecnicos={tecnicos}
         onConfirm={handleAssignFromModal}
       />
+
+      {/* Modal de Confirmación al Mover una Visita con Horario Pactado */}
+      {pendingMoveConfirm && (
+        <div
+          className="crono-modal-overlay"
+          style={{ zIndex: 9999 }}
+          onClick={() => setPendingMoveConfirm(null)}
+        >
+          <div
+            className="crono-modal-box"
+            style={{ maxWidth: '470px', width: '92%', borderRadius: '18px', overflow: 'hidden', background: '#ffffff' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{
+              padding: '16px 20px',
+              background: 'linear-gradient(135deg, #b45309 0%, #d97706 100%)',
+              color: '#ffffff',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center'
+            }}>
+              <div>
+                <h4 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <i className="fa-solid fa-clock-rotate-left"></i> Confirmar Cambio de Horario
+                </h4>
+                <span style={{ fontSize: '0.78rem', opacity: 0.92 }}>
+                  Ticket #{pendingMoveConfirm.visita.contrato || pendingMoveConfirm.visita.id_visita} • {pendingMoveConfirm.visita.cliente}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingMoveConfirm(null)}
+                style={{ background: 'rgba(255,255,255,0.2)', border: 'none', color: '#fff', width: '28px', height: '28px', borderRadius: '8px', cursor: 'pointer', fontWeight: 800 }}
+              >
+                &times;
+              </button>
+            </div>
+
+            <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '12px', color: '#1e293b' }}>
+              <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '12px', padding: '12px 14px', fontSize: '0.84rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
+                  <span style={{ color: '#92400e', fontWeight: 700 }}>📌 Pactado con cliente:</span>
+                  <strong style={{ color: '#b45309' }}>{pendingMoveConfirm.pactado}</strong>
+                </div>
+                {pendingMoveConfirm.oldPref !== pendingMoveConfirm.pactado && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px', fontSize: '0.8rem' }}>
+                    <span style={{ color: '#64748b' }}>Horario anterior en Gantt:</span>
+                    <span>{pendingMoveConfirm.oldPref}</span>
+                  </div>
+                )}
+                <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '6px', borderTop: '1px dashed #fcd34d' }}>
+                  <span style={{ color: '#0f172a', fontWeight: 700 }}>➡️ Nuevo horario:</span>
+                  <strong style={{ color: '#4f46e5' }}>{pendingMoveConfirm.newPref}</strong>
+                </div>
+                {pendingMoveConfirm.techChanged && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '0.8rem' }}>
+                    <span style={{ color: '#64748b' }}>Técnico asignado:</span>
+                    <strong>{pendingMoveConfirm.oldTech} → {pendingMoveConfirm.newTech}</strong>
+                  </div>
+                )}
+              </div>
+
+              <p style={{ margin: 0, fontSize: '0.8rem', color: '#475569', lineHeight: 1.4 }}>
+                El cliente espera la visita en el horario pactado. El sistema conservará la referencia original por si necesitas restaurarla luego.
+              </p>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const { payload, visita } = pendingMoveConfirm;
+                      setPendingMoveConfirm(null);
+                      await executeMoveVisit(payload, visita);
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: '9px 12px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      background: '#4f46e5',
+                      color: '#fff',
+                      fontWeight: 800,
+                      fontSize: '0.82rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    ✓ Confirmar Movimiento
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const { payload, visita } = pendingMoveConfirm;
+                      setPendingMoveConfirm(null);
+                      await executeMoveVisit(payload, visita, { openWhatsApp: true });
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: '9px 12px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      background: '#16a34a',
+                      color: '#fff',
+                      fontWeight: 800,
+                      fontSize: '0.82rem',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px'
+                    }}
+                  >
+                    <i className="fa-brands fa-whatsapp"></i> Mover y Avisar
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const { visita } = pendingMoveConfirm;
+                      setPendingMoveConfirm(null);
+                      setFichaInitialAction('reagendar');
+                      setSelectedVisitForFicha(visita);
+                    }}
+                    style={{
+                      background: '#fff7ed',
+                      border: '1px solid #fed7aa',
+                      color: '#c2410c',
+                      padding: '7px 10px',
+                      borderRadius: '8px',
+                      fontSize: '0.76rem',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    📅 Cliente no recibe → Reagendar otro día
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingMoveConfirm(null)}
+                    style={{
+                      background: '#f1f5f9',
+                      border: '1px solid #cbd5e1',
+                      color: '#475569',
+                      padding: '7px 14px',
+                      borderRadius: '8px',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Toast flotante para Deshacer el último movimiento */}
+      {undoMoveToast && (
+        <div style={{
+          position: 'fixed',
+          bottom: '22px',
+          right: '24px',
+          zIndex: 9998,
+          background: '#0f172a',
+          color: '#ffffff',
+          padding: '11px 16px',
+          borderRadius: '12px',
+          boxShadow: '0 10px 25px rgba(0,0,0,0.28)',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '12px',
+          fontSize: '0.82rem',
+          border: '1px solid rgba(255,255,255,0.12)'
+        }}>
+          <span>
+            <i className="fa-solid fa-arrows-up-down-left-right" style={{ color: '#38bdf8', marginRight: '6px' }}></i>
+            <strong>#{undoMoveToast.visita.contrato || undoMoveToast.visita.id_visita}</strong> movida a{' '}
+            <strong>{undoMoveToast.newHorario}</strong> ({undoMoveToast.newTech.split(' ')[0]})
+          </span>
+          <button
+            type="button"
+            onClick={() => executeMoveVisit(undoMoveToast.prevSnapshot, undoMoveToast.visita, { isUndo: true })}
+            style={{
+              background: '#f59e0b',
+              color: '#0f172a',
+              border: 'none',
+              borderRadius: '8px',
+              padding: '5px 11px',
+              fontWeight: 800,
+              fontSize: '0.76rem',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            ↩️ Deshacer
+          </button>
+          <button
+            type="button"
+            onClick={() => setUndoMoveToast(null)}
+            style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '1rem', lineHeight: 1 }}
+            title="Cerrar aviso"
+          >
+            &times;
+          </button>
+        </div>
+      )}
     </div>
   );
 }

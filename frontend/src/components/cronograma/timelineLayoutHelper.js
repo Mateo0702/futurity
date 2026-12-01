@@ -493,3 +493,25 @@ export function computeTravelSegments(visitas = [], lunchSlot = null, startHour 
   return segments;
 }
 
+export function stripApoyoTag(str) {
+  return String(str || '').replace(/\s*\((?:apoyo|refuerzo)[^)]*\)/gi, '').trim();
+}
+
+export function isCoordinarHorario(pref) {
+  const up = stripApoyoTag(pref).toUpperCase();
+  return !up || up.includes('COORDINAR') || up.includes('FLEXIBLE') || up.includes('CUALQUIER') || up === 'SIN HORARIO';
+}
+
+export function getHorarioModificadoInfo(visita) {
+  if (!visita) return { isModified: false, horarioPactado: '', horarioActual: '' };
+  const horarioPactado = stripApoyoTag(visita.horario_comprometido);
+  const horarioActual = stripApoyoTag(visita.preferencia_horaria);
+
+  if (!horarioPactado || isCoordinarHorario(horarioPactado)) {
+    return { isModified: false, horarioPactado, horarioActual };
+  }
+
+  const isModified = horarioActual.toLowerCase() !== horarioPactado.toLowerCase();
+  return { isModified, horarioPactado, horarioActual };
+}
+

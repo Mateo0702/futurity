@@ -174,16 +174,16 @@ def registrar_visita():
         token_rastreo_nuevo = secrets.token_hex(16)
         query = """
             INSERT INTO visitas_tecnicas 
-            (creado_por, tecnico_principal, tecnico_apoyo, fecha_programada, preferencia_horaria, 
+            (creado_por, tecnico_principal, tecnico_apoyo, fecha_programada, preferencia_horaria, horario_comprometido,
             empresa, contrato, cliente, telefonos, sector, direccion, 
             servicio, velocidad_mbps, problema, observacion_callcenter, informacion_tecnico, 
             ventana_inicio_min, ventana_fin_min, estado, prioridad,
             es_instalacion, producto, tipo_instalacion, vendedor, recibido_coordinacion,
             latitud, longitud, token_rastreo)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDIENTE', %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDIENTE', %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """ 
         valores = (
-            creado_por, tecnico_principal, tecnico_apoyo, fecha_programada, preferencia,
+            creado_por, tecnico_principal, tecnico_apoyo, fecha_programada, preferencia, preferencia,
             empresa, contrato, cliente, telefonos, sector, direccion_completa,
             servicio, velocidad_mbps, problema, observacion_callcenter, informacion_tecnico,
             ventana_inicio, ventana_fin, prioridad,
@@ -375,15 +375,15 @@ def reagendar_visita(id_visita):
         
         cursor.execute("""
             INSERT INTO visitas_tecnicas (
-                creado_por, tecnico_principal, tecnico_apoyo, fecha_programada, preferencia_horaria, 
+                creado_por, tecnico_principal, tecnico_apoyo, fecha_programada, preferencia_horaria, horario_comprometido,
                 empresa, contrato, cliente, telefonos, sector, direccion, 
                 servicio, velocidad_mbps, problema, observacion_callcenter, informacion_tecnico, 
                 ventana_inicio_min, ventana_fin_min, estado, prioridad,
                 es_instalacion, producto, tipo_instalacion, vendedor, recibido_coordinacion,
                 latitud, longitud, token_rastreo
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDIENTE', %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDIENTE', %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (
-            original['creado_por'], 'NO TECNICO', None, nueva_fecha, original['preferencia_horaria'],
+            original['creado_por'], 'NO TECNICO', None, nueva_fecha, original['preferencia_horaria'], original['preferencia_horaria'],
             original['empresa'], original['contrato'], original['cliente'], original['telefonos'], original['sector'], original['direccion'],
             original['servicio'], original['velocidad_mbps'], original['problema'], obs_call_original, original['informacion_tecnico'],
             original['ventana_inicio_min'], original['ventana_fin_min'], prioridad_final,
@@ -435,6 +435,16 @@ def cancelar_visita(id_visita):
         cursor.close()
         conexion.close()
 
+def _append_historial_movimiento(old_hist, usuario, texto):
+    from datetime import datetime
+    ts = datetime.now().strftime('%H:%M')
+    autor = (usuario or {}).get('user_name') or (usuario or {}).get('nombre') or 'Asesor'
+    linea = f"[{ts} · {autor}] {texto}"
+    lineas = [l for l in str(old_hist or '').splitlines() if l.strip()]
+    lineas.append(linea)
+    return "\n".join(lineas[-15:])
+
+
 @visitas_bp.route('/api/visitas/<int:id_visita>/reasignar', methods=['POST'])
 def reasignar_tecnicos(id_visita):
     usuario = obtener_usuario_visitas()
@@ -453,7 +463,10 @@ def reasignar_tecnicos(id_visita):
     conexion = get_db_connection()
     cursor = conexion.cursor()
     try:
-        cursor.execute("SELECT estado, preferencia_horaria, hora_inicio_apoyo FROM visitas_tecnicas WHERE id_visita = %s", (id_visita,))
+        cursor.execute("""
+            SELECT estado, preferencia_horaria, hora_inicio_apoyo, horario_comprometido, historial_movimientos, tecnico_principal
+            FROM visitas_tecnicas WHERE id_visita = %s
+        """, (id_visita,))
         row_vis = cursor.fetchone()
         if not row_vis:
             return jsonify({"status": "error", "message": "Visita no encontrada."}), 404
@@ -462,9 +475,17 @@ def reasignar_tecnicos(id_visita):
 
         old_pref = str(row_vis[1] or '')
         old_h_apoyo = str(row_vis[2] or '')
+        old_comprometido = str(row_vis[3] or '').strip()
+        old_hist = str(row_vis[4] or '')
+        old_principal = str(row_vis[5] or '')
 
         campos = ["tecnico_principal = %s", "tecnico_apoyo = %s"]
         valores = [nuevo_principal, nuevo_apoyo]
+
+        # Si aún no existía horario_comprometido guardado, capturar el horario previo antes de sobrescribir
+        if not old_comprometido and old_pref.strip():
+            campos.append("horario_comprometido = %s")
+            valores.append(old_pref.strip())
 
         # Manejo persistente de hora_inicio_apoyo
         if nuevo_apoyo:
@@ -484,6 +505,7 @@ def reasignar_tecnicos(id_visita):
         else:
             campos.append("hora_inicio_apoyo = NULL")
 
+        pref_final = old_pref
         if preferencia_horaria is not None and preferencia_horaria.strip():
             pref_final = preferencia_horaria.strip()
             # Si tiene apoyo con hora y la preferencia enviada no la contiene, preservarla
@@ -510,6 +532,17 @@ def reasignar_tecnicos(id_visita):
             campos.append("ventana_fin_min = %s")
             valores.append(int(ventana_fin_min))
 
+        # Registrar bitácora si cambió horario o técnico principal
+        cambios_log = []
+        if pref_final and pref_final != old_pref:
+            cambios_log.append(f"Horario: {old_pref or 'Sin horario'} → {pref_final}")
+        if nuevo_principal and nuevo_principal != old_principal:
+            cambios_log.append(f"Técnico: {old_principal or 'Sin asignar'} → {nuevo_principal}")
+        if cambios_log:
+            nuevo_hist = _append_historial_movimiento(old_hist, usuario, " | ".join(cambios_log))
+            campos.append("historial_movimientos = %s")
+            valores.append(nuevo_hist)
+
         valores.append(id_visita)
         query = f"UPDATE visitas_tecnicas SET {', '.join(campos)} WHERE id_visita = %s"
         cursor.execute(query, tuple(valores))
@@ -517,6 +550,76 @@ def reasignar_tecnicos(id_visita):
         return jsonify({"status": "success", "message": "Visita y técnicos actualizados exitosamente."})
     except Exception as e:
         print(f"Error al reasignar: {e}")
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
+@visitas_bp.route('/api/visitas/<int:id_visita>/restaurar_horario', methods=['POST'])
+def restaurar_horario_visita(id_visita):
+    usuario = obtener_usuario_visitas()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    if usuario.get('user_role') not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
+        return jsonify({"status": "error", "message": "No tienes permiso para restaurar horarios."}), 403
+
+    conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de BD"}), 500
+    cursor = conexion.cursor(dictionary=True)
+    try:
+        cursor.execute("""
+            SELECT id_visita, estado, preferencia_horaria, horario_comprometido,
+                   tecnico_apoyo, hora_inicio_apoyo, historial_movimientos
+            FROM visitas_tecnicas
+            WHERE id_visita = %s
+        """, (id_visita,))
+        visita = cursor.fetchone()
+        if not visita:
+            return jsonify({"status": "error", "message": "Visita no encontrada."}), 404
+        if str(visita.get('estado') or '').upper() == 'FINALIZADA':
+            return jsonify({"status": "error", "message": "No se puede restaurar una visita que ya está FINALIZADA."}), 400
+
+        comprometido = str(visita.get('horario_comprometido') or '').strip()
+        if not comprometido:
+            return jsonify({"status": "error", "message": "Esta visita no tiene un horario pactado previo guardado."}), 400
+
+        from utils import normalizar_horario_texto
+        v_ini, v_fin = normalizar_horario_texto(comprometido)
+
+        pref_restaurada = comprometido
+        if visita.get('tecnico_apoyo') and visita.get('hora_inicio_apoyo'):
+            import re
+            if not re.search(r'\((?:apoyo|refuerzo)[^)]*\)', pref_restaurada, re.IGNORECASE):
+                pref_restaurada = f"{pref_restaurada} (Apoyo desde las {visita['hora_inicio_apoyo']})"
+
+        old_pref = str(visita.get('preferencia_horaria') or '')
+        nuevo_hist = _append_historial_movimiento(
+            visita.get('historial_movimientos'),
+            usuario,
+            f"Restaurado a horario pactado: {old_pref} → {pref_restaurada}"
+        )
+
+        cursor.execute("""
+            UPDATE visitas_tecnicas
+            SET preferencia_horaria = %s,
+                ventana_inicio_min = %s,
+                ventana_fin_min = %s,
+                historial_movimientos = %s
+            WHERE id_visita = %s
+        """, (pref_restaurada, v_ini, v_fin, nuevo_hist, id_visita))
+        conexion.commit()
+
+        return jsonify({
+            "status": "success",
+            "preferencia_horaria": pref_restaurada,
+            "ventana_inicio_min": v_ini,
+            "ventana_fin_min": v_fin,
+            "message": f"Horario restaurado al pactado con el cliente ({comprometido})."
+        })
+    except Exception as e:
+        conexion.rollback()
         return jsonify({"status": "error", "message": str(e)}), 500
     finally:
         cursor.close()
@@ -581,18 +684,19 @@ def crear_cambio_fo():
         token_fo = secrets.token_hex(16)
         query_insert = """
             INSERT INTO visitas_tecnicas (
-                creado_por, tecnico_principal, fecha_programada, preferencia_horaria,
+                creado_por, tecnico_principal, fecha_programada, preferencia_horaria, horario_comprometido,
                 empresa, contrato, cliente, telefonos, sector, direccion, servicio,
                 velocidad_mbps, problema, observacion_callcenter, estado, prioridad,
                 latitud, longitud, token_rastreo
             ) VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'CAMBIO DE FO', %s, 'PENDIENTE', 'ALTA', %s, %s, %s
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'CAMBIO DE FO', %s, 'PENDIENTE', 'ALTA', %s, %s, %s
             )
         """
         cursor.execute(query_insert, (
             f"CC. {creado_por}" if not creado_por.startswith("CC.") else creado_por,
             tecnico_principal,
             fecha_programada,
+            preferencia_horaria,
             preferencia_horaria,
             empresa,
             contrato,
@@ -803,7 +907,8 @@ def extender_horario_visita(id_visita):
     cursor = conexion.cursor(dictionary=True)
     try:
         cursor.execute("""
-            SELECT id_visita, tecnico_principal, tecnico_apoyo, hora_inicio_apoyo, fecha_programada, preferencia_horaria,
+            SELECT id_visita, tecnico_principal, tecnico_apoyo, hora_inicio_apoyo, fecha_programada,
+                   preferencia_horaria, horario_comprometido, historial_movimientos,
                    ventana_inicio_min, ventana_fin_min, estado
             FROM visitas_tecnicas
             WHERE id_visita = %s
@@ -837,13 +942,23 @@ def extender_horario_visita(id_visita):
                 if m_apoyo:
                     nueva_pref = f"{nueva_pref} {m_apoyo.group(1)}"
 
+        old_pref_txt = str(visita.get('preferencia_horaria') or '')
+        comprometido_final = str(visita.get('horario_comprometido') or '').strip() or old_pref_txt or None
+        nuevo_hist = _append_historial_movimiento(
+            visita.get('historial_movimientos'),
+            usuario,
+            f"Duración ajustada: {old_pref_txt or 'Sin horario'} → {nueva_pref}"
+        )
+
         cursor.execute("""
             UPDATE visitas_tecnicas
             SET preferencia_horaria = %s,
+                horario_comprometido = %s,
                 ventana_inicio_min = %s,
-                ventana_fin_min = %s
+                ventana_fin_min = %s,
+                historial_movimientos = %s
             WHERE id_visita = %s
-        """, (nueva_pref, start_min, new_end_min, id_visita))
+        """, (nueva_pref, comprometido_final, start_min, new_end_min, nuevo_hist, id_visita))
 
         recorridas = 0
         if recorrer and new_end_min > old_end_min and visita.get('tecnico_principal'):
