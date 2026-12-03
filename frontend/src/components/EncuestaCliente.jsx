@@ -8,7 +8,7 @@ const ESCALA_LABELS = {
   5: { label: 'Muy Bueno', color: '#10b981', emoji: '🌟' }
 };
 
-export default function EncuestaCliente({ token }) {
+export default function EncuestaCliente({ token, embedded = false }) {
   const [loading, setLoading] = useState(true);
   const [visita, setVisita] = useState(null);
   const [error, setError] = useState('');
@@ -97,8 +97,8 @@ export default function EncuestaCliente({ token }) {
     return (
       <div style={styles.centerContainer}>
         <div style={styles.loadingCard}>
-          <i className="fa-solid fa-spinner fa-spin" style={{ fontSize: '2.4rem', color: '#1f497d', marginBottom: '14px' }}></i>
-          <p style={{ margin: 0, fontWeight: 700, color: '#334155' }}>Cargando encuesta de calidad...</p>
+          <i className="fa-solid fa-spinner fa-spin" style={{ fontSize: '2.4rem', color: '#ef4444', marginBottom: '14px' }}></i>
+          <p style={{ margin: 0, fontWeight: 700, color: '#ffffff' }}>Cargando encuesta de calidad...</p>
         </div>
       </div>
     );
@@ -108,9 +108,9 @@ export default function EncuestaCliente({ token }) {
     return (
       <div style={styles.centerContainer}>
         <div style={styles.card}>
-          <i className="fa-solid fa-circle-exclamation" style={{ fontSize: '3rem', color: '#ef4444', marginBottom: '16px' }}></i>
-          <h2 style={{ color: '#ef4444', margin: '0 0 10px 0', fontSize: '1.4rem', fontWeight: 900 }}>Enlace no disponible</h2>
-          <p style={{ color: '#64748b', fontSize: '0.95rem', margin: 0, lineHeight: 1.5 }}>{error}</p>
+          <i className="fa-solid fa-circle-exclamation" style={{ fontSize: '3rem', color: '#dc2626', marginBottom: '16px' }}></i>
+          <h2 style={{ color: '#dc2626', margin: '0 0 10px 0', fontSize: '1.4rem', fontWeight: 900 }}>Enlace no disponible</h2>
+          <p style={{ color: '#3f3f46', fontSize: '0.95rem', margin: 0, lineHeight: 1.5 }}>{error}</p>
         </div>
       </div>
     );
@@ -166,7 +166,10 @@ export default function EncuestaCliente({ token }) {
   };
 
   return (
-    <div style={styles.bodyBg}>
+    <div style={{
+      ...styles.bodyBg,
+      ...(embedded ? {} : { backgroundColor: '#09090b', minHeight: '100vh' })
+    }}>
       <div style={styles.card}>
         {!submitted ? (
           <div>
@@ -186,14 +189,14 @@ export default function EncuestaCliente({ token }) {
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '1.2rem' }}>🧑‍🔧</span>
                 <div style={{ textAlign: 'left' }}>
-                  <small style={{ display: 'block', fontSize: '0.7rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 800 }}>Técnico Asignado:</small>
-                  <strong style={{ color: '#1e293b', fontSize: '0.88rem' }}>{tecnicoNombreDisplay()}</strong>
+                  <small style={{ display: 'block', fontSize: '0.7rem', color: '#52525b', textTransform: 'uppercase', fontWeight: 800 }}>Técnico Asignado:</small>
+                  <strong style={{ color: '#09090b', fontSize: '0.88rem' }}>{tecnicoNombreDisplay()}</strong>
                 </div>
               </div>
               {visita?.contrato && (
-                <div style={{ textAlign: 'right', borderLeft: '1px solid #cbd5e1', paddingLeft: '12px' }}>
-                  <small style={{ display: 'block', fontSize: '0.7rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 800 }}>Contrato:</small>
-                  <strong style={{ color: '#1f497d', fontSize: '0.88rem' }}>#{visita.contrato}</strong>
+                <div style={{ textAlign: 'right', borderLeft: '1px solid #d4d4d8', paddingLeft: '12px' }}>
+                  <small style={{ display: 'block', fontSize: '0.7rem', color: '#52525b', textTransform: 'uppercase', fontWeight: 800 }}>Contrato:</small>
+                  <strong style={{ color: '#dc2626', fontSize: '0.88rem' }}>#{visita.contrato}</strong>
                 </div>
               )}
             </div>
@@ -216,7 +219,7 @@ export default function EncuestaCliente({ token }) {
               
               {/* DIMENSIÓN 1: AMABILIDAD */}
               <div style={styles.sectionHeader}>
-                <i className="fa-solid fa-heart" style={{ color: '#ec4899' }}></i> AMABILIDAD
+                <i className="fa-solid fa-heart" style={{ color: '#dc2626' }}></i> AMABILIDAD
               </div>
 
               {/* Pregunta 1 */}
@@ -237,7 +240,7 @@ export default function EncuestaCliente({ token }) {
 
               {/* DIMENSIÓN 2: DISPONIBILIDAD */}
               <div style={styles.sectionHeader}>
-                <i className="fa-solid fa-hand-holding-hand" style={{ color: '#3b82f6' }}></i> DISPONIBILIDAD
+                <i className="fa-solid fa-hand-holding-hand" style={{ color: '#dc2626' }}></i> DISPONIBILIDAD
               </div>
 
               {/* Pregunta 3 */}
@@ -250,7 +253,7 @@ export default function EncuestaCliente({ token }) {
 
               {/* DIMENSIÓN 3: RAPIDEZ */}
               <div style={styles.sectionHeader}>
-                <i className="fa-solid fa-bolt" style={{ color: '#f59e0b' }}></i> RAPIDEZ
+                <i className="fa-solid fa-bolt" style={{ color: '#dc2626' }}></i> RAPIDEZ
               </div>
 
               {/* Pregunta 4 */}
@@ -285,9 +288,9 @@ export default function EncuestaCliente({ token }) {
 
               {/* BARRA DE PROGRESO Y BOTÓN ENVIAR */}
               <div style={{ marginTop: '18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: '#64748b', fontWeight: 700 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: '#52525b', fontWeight: 700 }}>
                   <span>Progreso de la encuesta:</span>
-                  <span style={{ color: respondidasCount === 5 ? '#10b981' : '#f59e0b', fontWeight: 800 }}>
+                  <span style={{ color: respondidasCount === 5 ? '#dc2626' : '#71717a', fontWeight: 800 }}>
                     {respondidasCount === 5 ? '✓ 5 de 5 completadas' : `${respondidasCount} de 5 preguntas calificadas`}
                   </span>
                 </div>
@@ -304,9 +307,9 @@ export default function EncuestaCliente({ token }) {
                   disabled={submitting || respondidasCount < 5}
                   style={{
                     ...styles.btnSubmit,
-                    background: submitting ? '#64748b' : respondidasCount === 5 ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : '#94a3b8',
+                    background: submitting ? '#52525b' : respondidasCount === 5 ? 'linear-gradient(135deg, #dc2626 0%, #991b1b 100%)' : '#a1a1aa',
                     cursor: submitting || respondidasCount < 5 ? 'not-allowed' : 'pointer',
-                    boxShadow: respondidasCount === 5 && !submitting ? '0 10px 25px rgba(16, 185, 129, 0.4)' : 'none',
+                    boxShadow: respondidasCount === 5 && !submitting ? '0 10px 25px rgba(220, 38, 38, 0.35)' : 'none',
                     opacity: 1
                   }}
                 >
@@ -325,13 +328,13 @@ export default function EncuestaCliente({ token }) {
         ) : (
           <div style={styles.thanksPanel}>
             <div style={{ fontSize: '3.8rem', marginBottom: '12px' }}>🎉</div>
-            <h3 style={{ color: '#1e293b', fontSize: '1.6rem', fontWeight: 900, margin: '0 0 10px 0' }}>
+            <h3 style={{ color: '#09090b', fontSize: '1.6rem', fontWeight: 900, margin: '0 0 10px 0' }}>
               ¡Muchas Gracias!
             </h3>
-            <p style={{ color: '#475569', fontSize: '0.96rem', lineHeight: 1.6, margin: '0 0 16px 0' }}>
-              Tus respuestas han sido registradas exitosamente. En <strong>FUTURITY</strong> nos esforzamos diariamente para brindarte la mejor atención y calidad de conexión. 💙
+            <p style={{ color: '#3f3f46', fontSize: '0.96rem', lineHeight: 1.6, margin: '0 0 16px 0' }}>
+              Tus respuestas han sido registradas exitosamente. En <strong>FUTURITY</strong> nos esforzamos diariamente para brindarte la mejor atención y calidad de conexión.
             </p>
-            <div style={{ display: 'inline-block', padding: '6px 14px', borderRadius: '20px', background: 'rgba(16, 185, 129, 0.12)', color: '#047857', fontWeight: 800, fontSize: '0.82rem' }}>
+            <div style={{ display: 'inline-block', padding: '6px 14px', borderRadius: '20px', background: 'rgba(220, 38, 38, 0.1)', color: '#b91c1c', fontWeight: 800, fontSize: '0.82rem', border: '1px solid rgba(220, 38, 38, 0.25)' }}>
               ✓ Encuesta Oficial Registrada
             </div>
           </div>
@@ -354,7 +357,7 @@ const styles = {
     fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
   },
   centerContainer: {
-    backgroundColor: '#0f172a',
+    backgroundColor: '#09090b',
     minHeight: '100vh',
     display: 'flex',
     alignItems: 'center',
@@ -363,24 +366,25 @@ const styles = {
     boxSizing: 'border-box'
   },
   loadingCard: {
-    background: '#1e293b',
+    background: '#141414',
     padding: '36px',
     borderRadius: '24px',
     textAlign: 'center',
-    border: '1px solid #334155',
-    boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
-    color: '#f8fafc'
+    border: '1px solid #27272a',
+    boxShadow: '0 10px 30px rgba(0,0,0,0.6)',
+    color: '#ffffff'
   },
   card: {
     background: '#ffffff',
     padding: '28px 20px',
     borderRadius: '24px',
-    boxShadow: '0 20px 40px rgba(0, 0, 0, 0.35)',
+    borderTop: '5px solid #dc2626',
+    boxShadow: '0 20px 40px rgba(0, 0, 0, 0.45)',
     width: '100%',
     maxWidth: '520px',
     boxSizing: 'border-box',
     textAlign: 'center',
-    border: '1px solid #e2e8f0'
+    border: '1px solid #e4e4e7'
   },
   header: {
     marginBottom: '18px'
@@ -394,31 +398,31 @@ const styles = {
   },
   title: {
     fontSize: '1.45rem',
-    color: '#1f497d',
+    color: '#09090b',
     fontWeight: 900,
     margin: '0 0 6px 0',
     letterSpacing: '-0.02em'
   },
   subtitle: {
-    color: '#475569',
+    color: '#3f3f46',
     fontSize: '0.84rem',
     margin: 0,
     lineHeight: 1.45
   },
   techInfo: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#fafafa',
     padding: '10px 14px',
     borderRadius: '14px',
     marginBottom: '16px',
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
-    border: '1px solid #e2e8f0',
+    border: '1px solid #e4e4e7',
     gap: '10px'
   },
   scaleGuide: {
-    background: '#f1f5f9',
-    border: '1px solid #cbd5e1',
+    background: '#f4f4f5',
+    border: '1px solid #d4d4d8',
     borderRadius: '12px',
     padding: '10px 12px',
     textAlign: 'left',
@@ -427,7 +431,7 @@ const styles = {
   sectionHeader: {
     fontSize: '0.78rem',
     fontWeight: 900,
-    color: '#1f497d',
+    color: '#09090b',
     letterSpacing: '0.05em',
     textTransform: 'uppercase',
     textAlign: 'left',
@@ -437,8 +441,8 @@ const styles = {
     gap: '6px'
   },
   questionCard: {
-    background: '#f8fafc',
-    border: '1px solid #e2e8f0',
+    background: '#fafafa',
+    border: '1px solid #e4e4e7',
     borderRadius: '14px',
     padding: '14px',
     marginBottom: '12px',
@@ -447,7 +451,7 @@ const styles = {
   questionTitle: {
     fontSize: '0.86rem',
     fontWeight: 700,
-    color: '#1e293b',
+    color: '#09090b',
     margin: '0 0 10px 0',
     lineHeight: 1.4
   },
@@ -462,11 +466,11 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    border: '1.5px solid #cbd5e1',
+    border: '1.5px solid #d4d4d8',
     borderRadius: '10px',
     cursor: 'pointer',
     fontWeight: 900,
-    color: '#334155',
+    color: '#18181b',
     fontSize: '1rem',
     transition: 'all 0.15s ease',
     userSelect: 'none',
@@ -485,18 +489,18 @@ const styles = {
     width: '100%',
     padding: '10px 12px',
     borderRadius: '10px',
-    border: '1.5px solid #cbd5e1',
+    border: '1.5px solid #d4d4d8',
     fontSize: '0.86rem',
     boxSizing: 'border-box',
     fontFamily: 'inherit',
     outline: 'none',
     resize: 'none',
     backgroundColor: '#ffffff',
-    color: '#1e293b'
+    color: '#09090b'
   },
   btnSubmit: {
     width: '100%',
-    background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+    background: 'linear-gradient(135deg, #dc2626 0%, #991b1b 100%)',
     color: '#ffffff',
     border: 'none',
     padding: '14px',
@@ -504,7 +508,7 @@ const styles = {
     fontWeight: 900,
     fontSize: '1rem',
     cursor: 'pointer',
-    boxShadow: '0 4px 14px rgba(16, 185, 129, 0.35)',
+    boxShadow: '0 4px 14px rgba(220, 38, 38, 0.35)',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',

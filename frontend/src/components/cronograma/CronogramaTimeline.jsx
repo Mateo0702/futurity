@@ -612,6 +612,7 @@ export default function CronogramaTimeline({
         visita={selectedVisitForFicha}
         initialAction={fichaInitialAction}
         token={token}
+        activeArea={activeArea}
         tecnicos={tecnicos}
         onRefresh={onRefresh}
         onOpenAssignCuadrilla={(v) => {

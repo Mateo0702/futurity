@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { parseRealTimeToMinutes, formatMinutesToTime, getHorarioModificadoInfo } from './timelineLayoutHelper';
+import ReagendarPanel from '../ReagendarPanel';
 
 const formatHoraCampo = (val) => {
   const mins = parseRealTimeToMinutes(val);
@@ -12,6 +13,7 @@ export default function FichaVisitaDrawer({
   visita,
   initialAction = null,
   token,
+  activeArea = 'SOPORTE',
   tecnicos = [],
   onRefresh,
   onOpenAssignCuadrilla,
@@ -19,16 +21,11 @@ export default function FichaVisitaDrawer({
   onSendTelegramAlert
 }) {
   const [copiedPhone, setCopiedPhone] = useState(false);
-  
+
   // Panel activo de acción del Asesor: null | 'reagendar' | 'cancelar' | 'cambio_fo'
   const [activeAction, setActiveAction] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionFeedback, setActionFeedback] = useState(null); // { type: 'success' | 'error', message: '' }
-
-  // Formulario Reagendar
-  const [reagendarFecha, setReagendarFecha] = useState('');
-  const [reagendarPrioridad, setReagendarPrioridad] = useState('MEDIA');
-  const [reagendarMotivo, setReagendarMotivo] = useState('');
 
   // Formulario Cancelar / Cerrar
   const [cancelarEstado, setCancelarEstado] = useState('CANCELADA');
@@ -70,10 +67,6 @@ export default function FichaVisitaDrawer({
       setIsSubmitting(false);
 
       const manana = getTomorrowStr();
-      setReagendarFecha(manana);
-      setReagendarPrioridad(visita.prioridad || 'MEDIA');
-      setReagendarMotivo(initialAction === 'reagendar' ? 'Cliente no puede recibir en el nuevo horario' : '');
-
       setCancelarEstado('CANCELADA');
       setCancelarMotivo('');
 
@@ -109,12 +102,12 @@ export default function FichaVisitaDrawer({
 
     const tipoVisita = visitaObj.es_instalacion ? 'INSTALACIÓN DE SERVICIO' : 'VISITA TÉCNICA DE SOPORTE';
     const horPref = visitaObj.preferencia_horaria || 'En el transcurso del día';
-    const techDisp = visitaObj.tecnico_apoyo 
-      ? `${visitaObj.tecnico_principal} y ${visitaObj.tecnico_apoyo}` 
+    const techDisp = visitaObj.tecnico_apoyo
+      ? `${visitaObj.tecnico_principal} y ${visitaObj.tecnico_apoyo}`
       : (visitaObj.tecnico_principal || 'Cuadrilla asignada');
 
     const tokenSeguimiento = visitaObj.token_rastreo || visitaObj.token;
-    const trackingLink = tokenSeguimiento 
+    const trackingLink = tokenSeguimiento
       ? `\n📲 *Seguimiento y Datos del Técnico en Vivo:*\nPuede consultar los datos del técnico y seguir su llegada en tiempo real aquí:\n${window.location.origin}/seguimiento/${tokenSeguimiento}\n`
       : '';
 
@@ -183,46 +176,6 @@ export default function FichaVisitaDrawer({
       setActionFeedback({ type: 'error', message: 'Error de conexión al restaurar el horario.' });
     } finally {
       setExtendingDuration(false);
-    }
-  };
-
-  // 1. Ejecutar Reagendamiento (Asesor)
-  const handleConfirmReagendar = async (e) => {
-    e.preventDefault();
-    if (!reagendarFecha) {
-      alert("Por favor selecciona una fecha válida.");
-      return;
-    }
-    setIsSubmitting(true);
-    setActionFeedback(null);
-    try {
-      const res = await fetch(`/api/visitas/reagendar/${visita.id_visita}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Authorization': `Bearer ${token}`
-        },
-        body: new URLSearchParams({
-          nueva_fecha: reagendarFecha,
-          nueva_prioridad: reagendarPrioridad || 'MEDIA',
-          observacion_reagendado: reagendarMotivo || ''
-        })
-      });
-      const data = await res.json();
-      if (data.status === 'success') {
-        setActionFeedback({ type: 'success', message: '¡Visita reagendada con éxito para la nueva fecha!' });
-        setTimeout(() => {
-          if (onRefresh) onRefresh();
-          onClose();
-        }, 1200);
-      } else {
-        setActionFeedback({ type: 'error', message: data.message || 'Error al reagendar visita.' });
-      }
-    } catch (err) {
-      console.error("Error al reagendar:", err);
-      setActionFeedback({ type: 'error', message: 'Error de conexión con el servidor.' });
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
@@ -325,9 +278,9 @@ export default function FichaVisitaDrawer({
   const solUpper = (visita.solucion_tecnico || '').toUpperCase();
   const obsTecUpper = (visita.observacion_tecnico || '').toUpperCase();
   const resUpper = (visita.resolucion_final || '').toUpperCase();
-  const isFOSolicitado = solUpper.includes('GENERAR CAMBIO DE FO') || 
-                         solUpper.includes('REQUIERE CAMBIO DE FO') || 
-                         obsTecUpper.includes('GENERAR CAMBIO DE FO');
+  const isFOSolicitado = solUpper.includes('GENERAR CAMBIO DE FO') ||
+    solUpper.includes('REQUIERE CAMBIO DE FO') ||
+    obsTecUpper.includes('GENERAR CAMBIO DE FO');
   const isFOAgendado = resUpper.includes('CAMBIO DE FO AGENDADO');
 
   let badgeColor = '#f59e0b';
@@ -600,110 +553,25 @@ export default function FichaVisitaDrawer({
               </button>
             </div>
 
-            <form onSubmit={handleConfirmReagendar} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '8px' }}>
-                <div>
-                  <label style={{ fontSize: '0.72rem', fontWeight: 700, color: '#78350f', display: 'block', marginBottom: '3px' }}>
-                    Nueva Fecha:
-                  </label>
-                  <input
-                    type="date"
-                    min={getTodayStr()}
-                    value={reagendarFecha}
-                    onChange={(e) => setReagendarFecha(e.target.value)}
-                    required
-                    style={{
-                      width: '100%',
-                      padding: '7px 9px',
-                      borderRadius: '8px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.8rem',
-                      boxSizing: 'border-box'
-                    }}
-                  />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.72rem', fontWeight: 700, color: '#78350f', display: 'block', marginBottom: '3px' }}>
-                    Prioridad:
-                  </label>
-                  <select
-                    value={reagendarPrioridad}
-                    onChange={(e) => setReagendarPrioridad(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '7px 9px',
-                      borderRadius: '8px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.8rem',
-                      boxSizing: 'border-box'
-                    }}
-                  >
-                    <option value="BAJA">Baja</option>
-                    <option value="MEDIA">Media</option>
-                    <option value="ALTA">Alta</option>
-                    <option value="URGENTE">Urgente</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: '#78350f', display: 'block', marginBottom: '3px' }}>
-                  Motivo de Reagendamiento:
-                </label>
-                <input
-                  type="text"
-                  placeholder="Ej: Cliente solicita cambio de fecha por viaje / Sin moradores"
-                  value={reagendarMotivo}
-                  onChange={(e) => setReagendarMotivo(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '7px 9px',
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.8rem',
-                    boxSizing: 'border-box'
-                  }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
-                <button
-                  type="button"
-                  onClick={() => setActiveAction(null)}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: '7px',
-                    border: '1px solid #cbd5e1',
-                    background: '#ffffff',
-                    fontSize: '0.76rem',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  style={{
-                    padding: '6px 14px',
-                    borderRadius: '7px',
-                    border: 'none',
-                    background: '#d97706',
-                    color: '#ffffff',
-                    fontSize: '0.76rem',
-                    fontWeight: 800,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  {isSubmitting ? <i className="fa-solid fa-spinner fa-spin"></i> : <i className="fa-solid fa-check"></i>}
-                  Confirmar Reagendamiento
-                </button>
-              </div>
-            </form>
+            <ReagendarPanel
+              visita={visita}
+              token={token}
+              activeArea={activeArea}
+              initialMotivo={initialAction === 'reagendar' ? 'Cliente no puede recibir en el nuevo horario' : ''}
+              compact={true}
+              onCancel={() => setActiveAction(null)}
+              onSuccess={(data) => {
+                const nv = data?.visita_nueva;
+                const detalle = nv
+                  ? `Reagendada al ${nv.fecha_programada} (${nv.preferencia_horaria}${nv.tecnico_principal && nv.tecnico_principal !== 'NO TECNICO' ? ` · ${nv.tecnico_principal}` : ''})`
+                  : '¡Visita reagendada con éxito!';
+                setActionFeedback({ type: 'success', message: detalle });
+                setTimeout(() => {
+                  if (onRefresh) onRefresh();
+                  onClose();
+                }, 1100);
+              }}
+            />
           </div>
         )}
 

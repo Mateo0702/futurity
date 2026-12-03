@@ -88,7 +88,7 @@ export default function SeguimientoCliente({ token }) {
       const iconoTecnico = window.L.divIcon({
         className: 'custom-car-pin',
         html: `
-          <div style="background:#0284c7; width:44px; height:44px; border-radius:50%; border:3px solid #ffffff; box-shadow:0 6px 16px rgba(0,0,0,0.45); display:flex; align-items:center; justify-content:center; font-size:22px;">
+          <div style="background:#0a0a0a; width:44px; height:44px; border-radius:50%; border:3px solid #dc2626; box-shadow:0 6px 16px rgba(0,0,0,0.55); display:flex; align-items:center; justify-content:center; font-size:22px;">
             🚗
           </div>
         `,
@@ -106,7 +106,7 @@ export default function SeguimientoCliente({ token }) {
         const iconoCliente = window.L.divIcon({
           className: 'custom-home-pin',
           html: `
-            <div style="background:#ef4444; width:42px; height:42px; border-radius:50%; border:3px solid #ffffff; box-shadow:0 6px 16px rgba(0,0,0,0.45); display:flex; align-items:center; justify-content:center; font-size:20px;">
+            <div style="background:#dc2626; width:42px; height:42px; border-radius:50%; border:3px solid #ffffff; box-shadow:0 6px 16px rgba(0,0,0,0.45); display:flex; align-items:center; justify-content:center; font-size:20px;">
               🏠
             </div>
           `,
@@ -119,9 +119,9 @@ export default function SeguimientoCliente({ token }) {
           .bindPopup(`<b>Tu Domicilio</b><br>${data.direccion || ''}`);
 
         polylineRef.current = window.L.polyline([tecCoords, destCoords], {
-          color: '#38bdf8',
+          color: '#dc2626',
           weight: 4,
-          opacity: 0.85,
+          opacity: 0.9,
           dashArray: '8, 8'
         }).addTo(map);
 
@@ -176,10 +176,10 @@ export default function SeguimientoCliente({ token }) {
     return (
       <div style={styles.loadingContainer}>
         <div style={styles.pulsingCircle}>
-          <i className="fa-solid fa-satellite-dish fa-spin" style={{ fontSize: '2.5rem', color: '#38bdf8' }}></i>
+          <i className="fa-solid fa-satellite-dish fa-spin" style={{ fontSize: '2.5rem', color: '#ef4444' }}></i>
         </div>
-        <h3 style={{ margin: '18px 0 6px 0', fontWeight: 850, color: '#f8fafc', fontSize: '1.2rem' }}>Conectando con tu visita...</h3>
-        <p style={{ margin: 0, fontSize: '0.88rem', color: '#94a3b8' }}>Futurity • Portal de Experiencia del Cliente</p>
+        <h3 style={{ margin: '18px 0 6px 0', fontWeight: 850, color: '#ffffff', fontSize: '1.2rem' }}>Conectando con tu visita...</h3>
+        <p style={{ margin: 0, fontSize: '0.88rem', color: '#a1a1aa' }}>Futurity • Portal de Atención Técnica</p>
       </div>
     );
   }
@@ -187,11 +187,11 @@ export default function SeguimientoCliente({ token }) {
   if (error) {
     return (
       <div style={styles.loadingContainer}>
-        <div style={{ ...styles.pulsingCircle, background: 'rgba(239, 68, 68, 0.15)', borderColor: '#ef4444' }}>
+        <div style={{ ...styles.pulsingCircle, background: 'rgba(220, 38, 38, 0.15)', borderColor: '#dc2626' }}>
           <i className="fa-solid fa-link-slash" style={{ fontSize: '2.5rem', color: '#ef4444' }}></i>
         </div>
-        <h2 style={{ color: '#f87171', margin: '18px 0 8px 0', fontSize: '1.3rem', fontWeight: 850 }}>Enlace no disponible</h2>
-        <p style={{ color: '#94a3b8', margin: 0, maxWidth: '340px', lineHeight: 1.5, fontSize: '0.9rem' }}>{error}</p>
+        <h2 style={{ color: '#ef4444', margin: '18px 0 8px 0', fontSize: '1.3rem', fontWeight: 850 }}>Enlace no disponible</h2>
+        <p style={{ color: '#a1a1aa', margin: 0, maxWidth: '340px', lineHeight: 1.5, fontSize: '0.9rem' }}>{error}</p>
       </div>
     );
   }
@@ -212,14 +212,11 @@ export default function SeguimientoCliente({ token }) {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
           <img src="/static/img/logo_futurity.png" alt="Futurity" style={{ width: '34px', height: '34px', borderRadius: '8px' }} onError={(e) => { e.target.style.display = 'none'; }} />
           <div>
-            <h1 style={{ margin: 0, fontSize: '1.25rem', color: '#ffffff', fontWeight: 900, letterSpacing: '-0.02em', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              Futurity <span style={{ fontSize: '0.72rem', background: 'rgba(56, 189, 248, 0.2)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.4)', padding: '2px 8px', borderRadius: '12px', fontWeight: 800 }}>CLIENTE</span>
+            <h1 style={{ margin: 0, fontSize: '1.25rem', color: '#ffffff', fontWeight: 900, letterSpacing: '-0.02em', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              Futurity <span style={{ fontSize: '0.7rem', background: '#dc2626', color: '#ffffff', padding: '2px 9px', borderRadius: '10px', fontWeight: 800, letterSpacing: '0.04em' }}>CLIENTE</span>
             </h1>
           </div>
         </div>
-        <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: '#94a3b8', fontStyle: 'italic' }}>
-          "El amigo que te conecta, porque tú nos importas" 💙
-        </p>
       </header>
 
       {/* BARRA DE NAVEGACIÓN ENTRE LAS 3 FASES */}
@@ -229,11 +226,11 @@ export default function SeguimientoCliente({ token }) {
           onClick={() => handleSelectTab('info')}
           style={{
             ...styles.tabButton,
-            color: activeTab === 'info' ? '#38bdf8' : '#94a3b8',
-            borderBottom: activeTab === 'info' ? '3px solid #38bdf8' : '3px solid transparent'
+            color: activeTab === 'info' ? '#ffffff' : '#a1a1aa',
+            borderBottom: activeTab === 'info' ? '3px solid #dc2626' : '3px solid transparent'
           }}
         >
-          <i className="fa-solid fa-clipboard-list" style={{ fontSize: '0.9rem' }}></i>
+          <i className="fa-solid fa-clipboard-list" style={{ fontSize: '0.9rem', color: activeTab === 'info' ? '#ef4444' : 'inherit' }}></i>
           <span>Visita</span>
         </button>
 
@@ -242,11 +239,11 @@ export default function SeguimientoCliente({ token }) {
           onClick={() => handleSelectTab('mapa')}
           style={{
             ...styles.tabButton,
-            color: activeTab === 'mapa' ? '#38bdf8' : '#94a3b8',
-            borderBottom: activeTab === 'mapa' ? '3px solid #38bdf8' : '3px solid transparent'
+            color: activeTab === 'mapa' ? '#ffffff' : '#a1a1aa',
+            borderBottom: activeTab === 'mapa' ? '3px solid #dc2626' : '3px solid transparent'
           }}
         >
-          <i className="fa-solid fa-map-location-dot" style={{ fontSize: '0.9rem' }}></i>
+          <i className="fa-solid fa-map-location-dot" style={{ fontSize: '0.9rem', color: activeTab === 'mapa' ? '#ef4444' : 'inherit' }}></i>
           <span>Mapa</span>
           {isEnRuta && (
             <span style={styles.livePulseDot} title="Técnico en ruta activa"></span>
@@ -258,14 +255,14 @@ export default function SeguimientoCliente({ token }) {
           onClick={() => handleSelectTab('encuesta')}
           style={{
             ...styles.tabButton,
-            color: activeTab === 'encuesta' ? '#38bdf8' : '#94a3b8',
-            borderBottom: activeTab === 'encuesta' ? '3px solid #38bdf8' : '3px solid transparent'
+            color: activeTab === 'encuesta' ? '#ffffff' : '#a1a1aa',
+            borderBottom: activeTab === 'encuesta' ? '3px solid #dc2626' : '3px solid transparent'
           }}
         >
-          <i className="fa-solid fa-star" style={{ fontSize: '0.9rem', color: isFinalizada ? '#f59e0b' : 'inherit' }}></i>
+          <i className="fa-solid fa-star" style={{ fontSize: '0.9rem', color: (activeTab === 'encuesta' || isFinalizada) ? '#ef4444' : 'inherit' }}></i>
           <span>Calificar</span>
           {isFinalizada && !data?.ya_respondida && (
-            <span style={{ fontSize: '0.62rem', background: '#10b981', color: '#ffffff', padding: '1px 5px', borderRadius: '6px', fontWeight: 900, letterSpacing: '0.02em' }}>
+            <span style={{ fontSize: '0.62rem', background: '#dc2626', color: '#ffffff', padding: '1px 6px', borderRadius: '6px', fontWeight: 900, letterSpacing: '0.02em' }}>
               LISTA
             </span>
           )}
@@ -284,41 +281,38 @@ export default function SeguimientoCliente({ token }) {
             {/* PROGRESS STEPPER */}
             <div style={styles.stepperContainer}>
               <div style={styles.stepItem}>
-                <div style={{ ...styles.stepCircle, background: '#10b981', color: 'white' }}>
+                <div style={{ ...styles.stepCircle, background: '#dc2626', color: '#ffffff' }}>
                   <i className="fa-solid fa-check"></i>
                 </div>
-                <span style={styles.stepLabel}>Agendada</span>
+                <span style={{ ...styles.stepLabel, color: '#ffffff' }}>Agendada</span>
               </div>
-              <div style={{ ...styles.stepLine, background: (isEnRuta || isEnProgreso || isFinalizada) ? '#10b981' : 'rgba(255,255,255,0.1)' }}></div>
+              <div style={{ ...styles.stepLine, background: (isEnRuta || isEnProgreso || isFinalizada) ? '#dc2626' : 'rgba(255,255,255,0.12)' }}></div>
               <div style={styles.stepItem}>
-                <div style={{ ...styles.stepCircle, background: (isEnRuta || isEnProgreso || isFinalizada) ? '#10b981' : isPendiente ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255,255,255,0.1)', color: (isEnRuta || isEnProgreso || isFinalizada) ? 'white' : '#38bdf8' }}>
+                <div style={{ ...styles.stepCircle, background: (isEnRuta || isEnProgreso || isFinalizada) ? '#dc2626' : isPendiente ? 'rgba(220, 38, 38, 0.22)' : 'rgba(255,255,255,0.1)', color: (isEnRuta || isEnProgreso || isFinalizada) ? '#ffffff' : '#ef4444', border: isPendiente ? '1px solid #dc2626' : 'none' }}>
                   {isEnRuta ? <i className="fa-solid fa-car-side"></i> : (isEnProgreso || isFinalizada) ? <i className="fa-solid fa-check"></i> : '2'}
                 </div>
-                <span style={{ ...styles.stepLabel, color: isEnRuta ? '#38bdf8' : 'inherit', fontWeight: isEnRuta ? 800 : 600 }}>En Camino</span>
+                <span style={{ ...styles.stepLabel, color: isEnRuta ? '#ffffff' : 'inherit', fontWeight: isEnRuta ? 800 : 600 }}>En Camino</span>
               </div>
-              <div style={{ ...styles.stepLine, background: (isEnProgreso || isFinalizada) ? '#10b981' : 'rgba(255,255,255,0.1)' }}></div>
+              <div style={{ ...styles.stepLine, background: (isEnProgreso || isFinalizada) ? '#dc2626' : 'rgba(255,255,255,0.12)' }}></div>
               <div style={styles.stepItem}>
-                <div style={{ ...styles.stepCircle, background: (isEnProgreso || isFinalizada) ? '#10b981' : 'rgba(255,255,255,0.1)', color: (isEnProgreso || isFinalizada) ? 'white' : '#94a3b8' }}>
+                <div style={{ ...styles.stepCircle, background: (isEnProgreso || isFinalizada) ? '#dc2626' : 'rgba(255,255,255,0.08)', color: (isEnProgreso || isFinalizada) ? '#ffffff' : '#a1a1aa' }}>
                   {isFinalizada ? <i className="fa-solid fa-check"></i> : isEnProgreso ? <i className="fa-solid fa-wrench"></i> : '3'}
                 </div>
-                <span style={{ ...styles.stepLabel, color: isEnProgreso ? '#38bdf8' : 'inherit', fontWeight: isEnProgreso ? 800 : 600 }}>En Sitio</span>
+                <span style={{ ...styles.stepLabel, color: isEnProgreso ? '#ffffff' : 'inherit', fontWeight: isEnProgreso ? 800 : 600 }}>En Sitio</span>
               </div>
-              <div style={{ ...styles.stepLine, background: isFinalizada ? '#10b981' : 'rgba(255,255,255,0.1)' }}></div>
+              <div style={{ ...styles.stepLine, background: isFinalizada ? '#dc2626' : 'rgba(255,255,255,0.12)' }}></div>
               <div style={styles.stepItem}>
-                <div style={{ ...styles.stepCircle, background: isFinalizada ? '#10b981' : 'rgba(255,255,255,0.1)', color: isFinalizada ? 'white' : '#94a3b8' }}>
+                <div style={{ ...styles.stepCircle, background: isFinalizada ? '#ffffff' : 'rgba(255,255,255,0.08)', color: isFinalizada ? '#0a0a0a' : '#a1a1aa' }}>
                   <i className="fa-solid fa-star"></i>
                 </div>
-                <span style={{ ...styles.stepLabel, color: isFinalizada ? '#10b981' : 'inherit', fontWeight: isFinalizada ? 800 : 600 }}>Concluida</span>
+                <span style={{ ...styles.stepLabel, color: isFinalizada ? '#ffffff' : 'inherit', fontWeight: isFinalizada ? 800 : 600 }}>Concluida</span>
               </div>
             </div>
 
             {/* BANNER ESTADO */}
             <div style={{
-              background: isFinalizada ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(5, 150, 105, 0.3) 100%)' :
-                          isEnProgreso ? 'linear-gradient(135deg, rgba(59, 130, 246, 0.2) 0%, rgba(29, 78, 216, 0.3) 100%)' :
-                          isEnRuta ? 'linear-gradient(135deg, rgba(245, 158, 11, 0.2) 0%, rgba(217, 119, 6, 0.3) 100%)' :
-                          'linear-gradient(135deg, rgba(14, 165, 233, 0.15) 0%, rgba(3, 105, 161, 0.25) 100%)',
-              border: `1px solid ${isFinalizada ? '#10b981' : isEnProgreso ? '#3b82f6' : isEnRuta ? '#f59e0b' : '#38bdf8'}`,
+              background: 'linear-gradient(135deg, rgba(220, 38, 38, 0.22) 0%, rgba(17, 17, 17, 0.95) 100%)',
+              border: '1px solid #dc2626',
               borderRadius: '16px',
               padding: '16px 18px',
               display: 'flex',
@@ -327,7 +321,7 @@ export default function SeguimientoCliente({ token }) {
               gap: '12px'
             }}>
               <div>
-                <span style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', color: isFinalizada ? '#6ee7b7' : isEnProgreso ? '#93c5fd' : isEnRuta ? '#fcd34d' : '#7dd3fc', display: 'block' }}>
+                <span style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#fca5a5', display: 'block' }}>
                   Estado de tu atención
                 </span>
                 <strong style={{ fontSize: '1.05rem', color: '#ffffff', fontWeight: 900 }}>
@@ -341,10 +335,10 @@ export default function SeguimientoCliente({ token }) {
                 type="button"
                 onClick={() => handleSelectTab(isFinalizada ? 'encuesta' : 'mapa')}
                 style={{
-                  padding: '8px 14px',
+                  padding: '9px 14px',
                   borderRadius: '10px',
-                  background: isFinalizada ? '#10b981' : '#38bdf8',
-                  color: '#0f172a',
+                  background: '#dc2626',
+                  color: '#ffffff',
                   border: 'none',
                   fontWeight: 900,
                   fontSize: '0.78rem',
@@ -352,48 +346,49 @@ export default function SeguimientoCliente({ token }) {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '5px',
-                  flexShrink: 0
+                  flexShrink: 0,
+                  boxShadow: '0 4px 12px rgba(220, 38, 38, 0.35)'
                 }}
               >
-                {isFinalizada ? 'Ver Calificación' : 'Ver Mapa'} <i className="fa-solid fa-arrow-right"></i>
+                {isFinalizada ? 'Calificar' : 'Ver Mapa'} <i className="fa-solid fa-arrow-right"></i>
               </button>
             </div>
 
             {/* TARJETA DATOS DE LA CITA */}
             <div style={styles.card}>
               <h3 style={styles.cardTitle}>
-                <i className="fa-solid fa-calendar-check" style={{ color: '#38bdf8' }}></i> Detalles de tu Cita
+                <i className="fa-solid fa-calendar-check" style={{ color: '#ef4444' }}></i> Detalles de tu Cita
               </h3>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginTop: '12px' }}>
-                <div style={{ gridColumn: 'span 2', background: 'rgba(15, 23, 42, 0.6)', padding: '12px 14px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.06)' }}>
-                  <small style={{ fontSize: '0.7rem', color: '#94a3b8', fontWeight: 800, textTransform: 'uppercase', display: 'block' }}>Cliente & Contrato</small>
-                  <strong style={{ fontSize: '1.05rem', color: '#f8fafc', fontWeight: 850 }}>{data.cliente}</strong>
-                  <span style={{ display: 'block', fontSize: '0.8rem', color: '#38bdf8', fontWeight: 700, marginTop: '2px' }}>
+                <div style={{ gridColumn: 'span 2', background: '#0b0b0d', padding: '12px 14px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)' }}>
+                  <small style={{ fontSize: '0.7rem', color: '#a1a1aa', fontWeight: 800, textTransform: 'uppercase', display: 'block' }}>Cliente & Contrato</small>
+                  <strong style={{ fontSize: '1.05rem', color: '#ffffff', fontWeight: 850 }}>{data.cliente}</strong>
+                  <span style={{ display: 'block', fontSize: '0.8rem', color: '#f87171', fontWeight: 700, marginTop: '2px' }}>
                     Contrato #{data.contrato} • Ref: #VT-{data.id_visita}
                   </span>
                 </div>
 
                 <div style={styles.gridItem}>
                   <small style={styles.gridLabel}>📅 Fecha Programada</small>
-                  <strong style={{ ...styles.gridValue, color: '#f8fafc' }}>{data.fecha_programada || 'Hoy'}</strong>
+                  <strong style={{ ...styles.gridValue, color: '#ffffff' }}>{data.fecha_programada || 'Hoy'}</strong>
                 </div>
 
                 <div style={styles.gridItem}>
                   <small style={styles.gridLabel}>⏰ Horario Estimado</small>
-                  <strong style={{ ...styles.gridValue, color: '#fbbf24' }}>{data.preferencia_horaria || 'En el día'}</strong>
+                  <strong style={{ ...styles.gridValue, color: '#fca5a5' }}>{data.preferencia_horaria || 'En el día'}</strong>
                 </div>
 
                 <div style={{ gridColumn: 'span 2', ...styles.gridItem }}>
                   <small style={styles.gridLabel}>📍 Dirección / Ubicación</small>
-                  <strong style={{ ...styles.gridValue, color: '#f8fafc', lineHeight: 1.4 }}>
+                  <strong style={{ ...styles.gridValue, color: '#ffffff', lineHeight: 1.4 }}>
                     {data.direccion} {data.sector ? `(${data.sector})` : ''}
                   </strong>
                 </div>
 
                 <div style={{ gridColumn: 'span 2', ...styles.gridItem }}>
                   <small style={styles.gridLabel}>🛠️ Motivo de la Visita</small>
-                  <strong style={{ ...styles.gridValue, color: data.es_instalacion === 1 ? '#38bdf8' : '#f87171' }}>
+                  <strong style={{ ...styles.gridValue, color: '#f87171' }}>
                     {data.es_instalacion === 1 ? `🔌 Instalación: ${data.servicio}` : `🛠️ Soporte: ${data.problema || data.servicio}`}
                   </strong>
                 </div>
@@ -403,7 +398,7 @@ export default function SeguimientoCliente({ token }) {
             {/* TARJETA PERSONAL TÉCNICO Y VEHÍCULO */}
             <div style={styles.card}>
               <h3 style={styles.cardTitle}>
-                <i className="fa-solid fa-id-card" style={{ color: '#38bdf8' }}></i> Cuadrilla Técnica Asignada
+                <i className="fa-solid fa-id-card" style={{ color: '#ef4444' }}></i> Cuadrilla Técnica Asignada
               </h3>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginTop: '14px' }}>
@@ -412,7 +407,7 @@ export default function SeguimientoCliente({ token }) {
                     src={data?.tecnico_foto || '/static/uploads/default_avatar.png'}
                     alt="Técnico Principal"
                     onClick={() => setModalFoto({ src: data?.tecnico_foto, title: 'Personal Técnico Asignado', round: true })}
-                    style={{ width: '64px', height: '64px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #38bdf8', cursor: 'pointer' }}
+                    style={{ width: '64px', height: '64px', borderRadius: '50%', objectFit: 'cover', border: '2px solid #dc2626', cursor: 'pointer' }}
                   />
                   {data?.tecnico_apoyo_foto && (
                     <img
@@ -428,8 +423,8 @@ export default function SeguimientoCliente({ token }) {
                   <strong style={{ fontSize: '1rem', color: '#ffffff', fontWeight: 850, display: 'block', wordBreak: 'break-word' }}>
                     {tecnicoDisplay}
                   </strong>
-                  <span style={{ fontSize: '0.8rem', color: '#94a3b8', display: 'block', marginTop: '2px' }}>
-                    Vehículo Autorizado: <strong style={{ color: '#38bdf8' }}>{data.placa || 'S/P'}</strong>
+                  <span style={{ fontSize: '0.8rem', color: '#a1a1aa', display: 'block', marginTop: '2px' }}>
+                    Vehículo Autorizado: <strong style={{ color: '#f87171' }}>{data.placa || 'S/P'}</strong>
                   </span>
                 </div>
 
@@ -443,9 +438,9 @@ export default function SeguimientoCliente({ token }) {
                 )}
               </div>
 
-              <div style={{ marginTop: '16px', background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', borderRadius: '12px', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <i className="fa-solid fa-shield-halved" style={{ fontSize: '1.2rem', color: '#38bdf8' }}></i>
-                <p style={{ margin: 0, fontSize: '0.78rem', color: '#cbd5e1', lineHeight: 1.4 }}>
+              <div style={{ marginTop: '16px', background: 'rgba(220, 38, 38, 0.08)', border: '1px solid rgba(220, 38, 38, 0.3)', borderRadius: '12px', padding: '12px 14px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <i className="fa-solid fa-shield-halved" style={{ fontSize: '1.2rem', color: '#ef4444' }}></i>
+                <p style={{ margin: 0, fontSize: '0.78rem', color: '#e4e4e7', lineHeight: 1.4 }}>
                   Por tu seguridad, todo nuestro personal viste uniforme oficial de Futurity y porta credencial de identificación corporativa.
                 </p>
               </div>
@@ -461,27 +456,27 @@ export default function SeguimientoCliente({ token }) {
             
             {/* ESCENARIO A: Aún no está en camino (PENDIENTE) */}
             {isPendiente && (
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 24px', textAlign: 'center', background: '#0a0f1d' }}>
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 24px', textAlign: 'center', background: '#09090b' }}>
                 <div style={styles.radarContainer}>
                   <div style={styles.radarPulse}></div>
-                  <i className="fa-solid fa-car-side" style={{ fontSize: '2.8rem', color: '#38bdf8', position: 'relative', zIndex: 2 }}></i>
+                  <i className="fa-solid fa-car-side" style={{ fontSize: '2.8rem', color: '#ef4444', position: 'relative', zIndex: 2 }}></i>
                 </div>
 
-                <h3 style={{ margin: '24px 0 8px 0', fontSize: '1.3rem', fontWeight: 900, color: '#f8fafc' }}>
+                <h3 style={{ margin: '24px 0 8px 0', fontSize: '1.3rem', fontWeight: 900, color: '#ffffff' }}>
                   Tu cuadrilla técnica está en preparación
                 </h3>
-                <p style={{ margin: 0, maxWidth: '420px', fontSize: '0.92rem', color: '#94a3b8', lineHeight: 1.6 }}>
+                <p style={{ margin: 0, maxWidth: '420px', fontSize: '0.92rem', color: '#a1a1aa', lineHeight: 1.6 }}>
                   Nuestro personal se encuentra alistando herramientas o finalizando una visita previa en tu zona. En cuanto inicien su recorrido hacia tu domicilio, este mapa se activará automáticamente con su ubicación en tiempo real 🚗💨
                 </p>
 
                 {/* Resumen flotante de la cita */}
-                <div style={{ marginTop: '28px', background: 'rgba(15, 23, 42, 0.8)', border: '1px solid rgba(56, 189, 248, 0.3)', borderRadius: '16px', padding: '16px 20px', maxWidth: '380px', width: '100%', boxSizing: 'border-box', textAlign: 'left' }}>
+                <div style={{ marginTop: '28px', background: '#141414', border: '1px solid rgba(220, 38, 38, 0.45)', borderRadius: '16px', padding: '16px 20px', maxWidth: '380px', width: '100%', boxSizing: 'border-box', textAlign: 'left' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                    <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 800, textTransform: 'uppercase' }}>Horario Programado</span>
-                    <span style={{ fontSize: '0.85rem', color: '#fbbf24', fontWeight: 800 }}>⏰ {data.preferencia_horaria || 'En el día'}</span>
+                    <span style={{ fontSize: '0.72rem', color: '#a1a1aa', fontWeight: 800, textTransform: 'uppercase' }}>Horario Programado</span>
+                    <span style={{ fontSize: '0.85rem', color: '#f87171', fontWeight: 800 }}>⏰ {data.preferencia_horaria || 'En el día'}</span>
                   </div>
-                  <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '8px' }}>
-                    <small style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 800, textTransform: 'uppercase', display: 'block' }}>Destino de la atención</small>
+                  <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '8px' }}>
+                    <small style={{ fontSize: '0.72rem', color: '#a1a1aa', fontWeight: 800, textTransform: 'uppercase', display: 'block' }}>Destino de la atención</small>
                     <span style={{ fontSize: '0.86rem', color: '#ffffff', fontWeight: 700 }}>{data.direccion}</span>
                   </div>
                 </div>
@@ -489,7 +484,7 @@ export default function SeguimientoCliente({ token }) {
                 <button
                   type="button"
                   onClick={() => handleSelectTab('info')}
-                  style={{ marginTop: '20px', background: 'transparent', border: '1px solid #475569', color: '#cbd5e1', padding: '8px 18px', borderRadius: '10px', fontSize: '0.82rem', fontWeight: 700, cursor: 'pointer' }}
+                  style={{ marginTop: '20px', background: 'transparent', border: '1px solid rgba(255,255,255,0.25)', color: '#ffffff', padding: '8px 18px', borderRadius: '10px', fontSize: '0.82rem', fontWeight: 700, cursor: 'pointer' }}
                 >
                   <i className="fa-solid fa-arrow-left" style={{ marginRight: '6px' }}></i> Volver a Detalles
                 </button>
@@ -504,17 +499,17 @@ export default function SeguimientoCliente({ token }) {
                 {/* Floating bottom card with technician info */}
                 <div style={styles.floatingMapCard}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                    <span style={{ fontSize: '0.72rem', fontWeight: 900, background: 'rgba(245, 158, 11, 0.2)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.4)', padding: '3px 10px', borderRadius: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                      <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#fbbf24', display: 'inline-block' }}></span> EN CAMINO A TU DOMICILIO
+                    <span style={{ fontSize: '0.72rem', fontWeight: 900, background: '#dc2626', color: '#ffffff', padding: '3px 10px', borderRadius: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                      <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#ffffff', display: 'inline-block' }}></span> EN CAMINO A TU DOMICILIO
                     </span>
-                    <span style={{ fontSize: '0.78rem', color: '#94a3b8', fontWeight: 700 }}>
-                      Placa: <strong style={{ color: '#38bdf8' }}>{data.placa || 'S/P'}</strong>
+                    <span style={{ fontSize: '0.78rem', color: '#a1a1aa', fontWeight: 700 }}>
+                      Placa: <strong style={{ color: '#f87171' }}>{data.placa || 'S/P'}</strong>
                     </span>
                   </div>
                   <strong style={{ fontSize: '1.05rem', color: '#ffffff', fontWeight: 850, display: 'block' }}>
                     {tecnicoDisplay}
                   </strong>
-                  <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: '#94a3b8' }}>
+                  <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: '#a1a1aa' }}>
                     El mapa se actualiza automáticamente cada 5 segundos siguiendo la ubicación GPS del vehículo.
                   </p>
                 </div>
@@ -523,17 +518,17 @@ export default function SeguimientoCliente({ token }) {
 
             {/* ESCENARIO C: Llegó al domicilio (EN_PROGRESO) */}
             {isEnProgreso && (
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 24px', textAlign: 'center', background: 'linear-gradient(180deg, #064e3b 0%, #022c22 100%)' }}>
-                <div style={{ width: '80px', height: '80px', borderRadius: '50%', background: 'rgba(16, 185, 129, 0.2)', border: '2px solid #10b981', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '2.5rem', marginBottom: '18px' }}>
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 24px', textAlign: 'center', background: 'linear-gradient(180deg, #18181b 0%, #09090b 100%)' }}>
+                <div style={{ width: '80px', height: '80px', borderRadius: '50%', background: 'rgba(220, 38, 38, 0.2)', border: '2px solid #dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '2.5rem', marginBottom: '18px' }}>
                   📍
                 </div>
-                <h2 style={{ fontSize: '1.8rem', fontWeight: 900, color: '#34d399', margin: '0 0 8px 0' }}>¡Hemos llegado!</h2>
-                <p style={{ fontSize: '1.05rem', color: '#a7f3d0', maxWidth: '380px', lineHeight: 1.5, margin: 0 }}>
+                <h2 style={{ fontSize: '1.8rem', fontWeight: 900, color: '#ffffff', margin: '0 0 8px 0' }}>¡Hemos llegado!</h2>
+                <p style={{ fontSize: '1.05rem', color: '#d4d4d8', maxWidth: '380px', lineHeight: 1.5, margin: 0 }}>
                   El personal técnico ya se encuentra en tu domicilio realizando los trabajos de atención técnica.
                 </p>
-                <div style={{ marginTop: '24px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '12px', padding: '12px 18px' }}>
-                  <span style={{ fontSize: '0.82rem', color: '#e2e8f0', fontWeight: 700 }}>
-                    Técnico a cargo: <strong style={{ color: '#34d399' }}>{tecnicoDisplay}</strong>
+                <div style={{ marginTop: '24px', background: '#141414', border: '1px solid #dc2626', borderRadius: '12px', padding: '12px 18px' }}>
+                  <span style={{ fontSize: '0.82rem', color: '#ffffff', fontWeight: 700 }}>
+                    Técnico a cargo: <strong style={{ color: '#f87171' }}>{tecnicoDisplay}</strong>
                   </span>
                 </div>
               </div>
@@ -541,18 +536,18 @@ export default function SeguimientoCliente({ token }) {
 
             {/* ESCENARIO D: Visita ya finalizada */}
             {isFinalizada && (
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 24px', textAlign: 'center', background: '#0a0f1d' }}>
-                <div style={{ width: '70px', height: '70px', borderRadius: '50%', background: 'rgba(16, 185, 129, 0.15)', border: '2px solid #10b981', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '2rem', color: '#10b981', marginBottom: '16px' }}>
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 24px', textAlign: 'center', background: '#09090b' }}>
+                <div style={{ width: '70px', height: '70px', borderRadius: '50%', background: 'rgba(220, 38, 38, 0.16)', border: '2px solid #dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '2rem', color: '#ef4444', marginBottom: '16px' }}>
                   <i className="fa-solid fa-flag-checkered"></i>
                 </div>
                 <h3 style={{ margin: '0 0 8px 0', fontSize: '1.3rem', fontWeight: 900, color: '#ffffff' }}>Atención Técnica Concluida</h3>
-                <p style={{ margin: '0 0 20px 0', fontSize: '0.9rem', color: '#94a3b8', maxWidth: '360px' }}>
+                <p style={{ margin: '0 0 20px 0', fontSize: '0.9rem', color: '#a1a1aa', maxWidth: '360px' }}>
                   El recorrido ha finalizado. Por favor ayúdanos respondiendo la breve encuesta de satisfacción.
                 </p>
                 <button
                   type="button"
                   onClick={() => handleSelectTab('encuesta')}
-                  style={{ padding: '12px 24px', borderRadius: '12px', background: '#10b981', color: '#ffffff', border: 'none', fontWeight: 900, fontSize: '0.9rem', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '8px' }}
+                  style={{ padding: '12px 24px', borderRadius: '12px', background: '#dc2626', color: '#ffffff', border: 'none', fontWeight: 900, fontSize: '0.9rem', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '8px', boxShadow: '0 6px 18px rgba(220, 38, 38, 0.35)' }}
                 >
                   <i className="fa-solid fa-star"></i> Ir a Calificar el Servicio
                 </button>
@@ -566,23 +561,23 @@ export default function SeguimientoCliente({ token }) {
         ======================================================== */}
         <div style={{ display: activeTab === 'encuesta' ? 'flex' : 'none', flex: 1, flexDirection: 'column' }}>
           {isFinalizada ? (
-            <EncuestaCliente token={token} />
+            <EncuestaCliente token={token} embedded={true} />
           ) : (
-            <div style={{ minHeight: '60vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 20px', textAlign: 'center', background: '#07090e' }}>
-              <div style={{ width: '76px', height: '76px', borderRadius: '50%', background: 'rgba(245, 158, 11, 0.12)', border: '2px solid #f59e0b', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '2.2rem', color: '#f59e0b', marginBottom: '18px' }}>
+            <div style={{ minHeight: '60vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 20px', textAlign: 'center', background: '#09090b' }}>
+              <div style={{ width: '76px', height: '76px', borderRadius: '50%', background: 'rgba(220, 38, 38, 0.14)', border: '2px solid #dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '2.2rem', color: '#ef4444', marginBottom: '18px' }}>
                 <i className="fa-solid fa-star-half-stroke"></i>
               </div>
-              <h3 style={{ margin: '0 0 8px 0', fontSize: '1.3rem', fontWeight: 900, color: '#f8fafc' }}>Encuesta de Satisfacción</h3>
-              <p style={{ margin: 0, maxWidth: '400px', fontSize: '0.92rem', color: '#94a3b8', lineHeight: 1.5 }}>
+              <h3 style={{ margin: '0 0 8px 0', fontSize: '1.3rem', fontWeight: 900, color: '#ffffff' }}>Encuesta de Satisfacción</h3>
+              <p style={{ margin: 0, maxWidth: '400px', fontSize: '0.92rem', color: '#a1a1aa', lineHeight: 1.5 }}>
                 La encuesta oficial de calidad estará habilitada en este mismo enlace tan pronto como el equipo técnico concluya la visita en tu domicilio.
               </p>
-              <span style={{ marginTop: '20px', fontSize: '0.78rem', color: '#38bdf8', fontWeight: 700, background: 'rgba(56, 189, 248, 0.1)', padding: '6px 14px', borderRadius: '20px', border: '1px solid rgba(56, 189, 248, 0.25)' }}>
+              <span style={{ marginTop: '20px', fontSize: '0.78rem', color: '#ffffff', fontWeight: 700, background: 'rgba(220, 38, 38, 0.14)', padding: '6px 14px', borderRadius: '20px', border: '1px solid rgba(220, 38, 38, 0.45)' }}>
                 ⏳ Estado actual: {isEnRuta ? 'Técnico en camino' : isEnProgreso ? 'Técnico en domicilio' : 'Visita agendada'}
               </span>
               <button
                 type="button"
                 onClick={() => handleSelectTab('info')}
-                style={{ marginTop: '24px', background: 'transparent', border: '1px solid #475569', color: '#cbd5e1', padding: '8px 18px', borderRadius: '10px', fontSize: '0.82rem', fontWeight: 700, cursor: 'pointer' }}
+                style={{ marginTop: '24px', background: 'transparent', border: '1px solid rgba(255,255,255,0.25)', color: '#ffffff', padding: '8px 18px', borderRadius: '10px', fontSize: '0.82rem', fontWeight: 700, cursor: 'pointer' }}
               >
                 <i className="fa-solid fa-arrow-left" style={{ marginRight: '6px' }}></i> Volver a Detalles
               </button>
@@ -639,15 +634,15 @@ export default function SeguimientoCliente({ token }) {
 const styles = {
   bodyBg: {
     fontFamily: "'Outfit', system-ui, sans-serif",
-    backgroundColor: '#07090e',
-    color: '#f8fafc',
+    backgroundColor: '#09090b',
+    color: '#ffffff',
     width: '100%',
     minHeight: '100vh',
     display: 'flex',
     flexDirection: 'column'
   },
   loadingContainer: {
-    backgroundColor: '#07090e',
+    backgroundColor: '#09090b',
     minHeight: '100vh',
     display: 'flex',
     flexDirection: 'column',
@@ -660,23 +655,23 @@ const styles = {
     width: '80px',
     height: '80px',
     borderRadius: '50%',
-    background: 'rgba(56, 189, 248, 0.15)',
-    border: '2px solid #38bdf8',
+    background: 'rgba(220, 38, 38, 0.16)',
+    border: '2px solid #dc2626',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center'
   },
   header: {
-    background: 'rgba(15, 23, 42, 0.95)',
+    background: '#050505',
     backdropFilter: 'blur(16px)',
-    borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+    borderBottom: '2px solid #dc2626',
     padding: '14px 20px',
     textAlign: 'center'
   },
   tabNav: {
     display: 'flex',
-    background: '#0f172a',
-    borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+    background: '#111111',
+    borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
     position: 'sticky',
     top: 0,
     zIndex: 100,
@@ -704,19 +699,19 @@ const styles = {
     width: '8px',
     height: '8px',
     borderRadius: '50%',
-    background: '#10b981',
+    background: '#ef4444',
     display: 'inline-block',
     marginLeft: '6px',
-    boxShadow: '0 0 8px #10b981'
+    boxShadow: '0 0 8px #ef4444'
   },
   stepperContainer: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: '14px 12px',
-    background: 'rgba(15, 23, 42, 0.6)',
+    background: '#141414',
     borderRadius: '16px',
-    border: '1px solid rgba(255, 255, 255, 0.06)'
+    border: '1px solid rgba(255, 255, 255, 0.12)'
   },
   stepItem: {
     display: 'flex',
@@ -736,7 +731,7 @@ const styles = {
   },
   stepLabel: {
     fontSize: '0.68rem',
-    color: '#94a3b8',
+    color: '#a1a1aa',
     fontWeight: 700
   },
   stepLine: {
@@ -746,17 +741,17 @@ const styles = {
     marginBottom: '16px'
   },
   card: {
-    background: 'rgba(15, 23, 42, 0.75)',
-    border: '1px solid rgba(255, 255, 255, 0.08)',
+    background: '#141414',
+    border: '1px solid rgba(255, 255, 255, 0.12)',
     borderRadius: '16px',
     padding: '18px',
-    boxShadow: '0 4px 20px rgba(0,0,0,0.3)'
+    boxShadow: '0 4px 20px rgba(0,0,0,0.45)'
   },
   cardTitle: {
     margin: 0,
     fontSize: '0.92rem',
     fontWeight: 850,
-    color: '#f8fafc',
+    color: '#ffffff',
     display: 'flex',
     alignItems: 'center',
     gap: '8px',
@@ -764,14 +759,14 @@ const styles = {
     letterSpacing: '0.04em'
   },
   gridItem: {
-    background: 'rgba(0,0,0,0.2)',
+    background: '#0b0b0d',
     padding: '10px 12px',
     borderRadius: '10px',
-    border: '1px solid rgba(255,255,255,0.04)'
+    border: '1px solid rgba(255,255,255,0.08)'
   },
   gridLabel: {
     fontSize: '0.68rem',
-    color: '#94a3b8',
+    color: '#a1a1aa',
     fontWeight: 800,
     textTransform: 'uppercase',
     display: 'block',
@@ -794,20 +789,20 @@ const styles = {
     width: '100px',
     height: '100px',
     borderRadius: '50%',
-    background: 'rgba(56, 189, 248, 0.15)',
-    border: '2px solid rgba(56, 189, 248, 0.35)'
+    background: 'rgba(220, 38, 38, 0.15)',
+    border: '2px solid rgba(239, 68, 68, 0.45)'
   },
   floatingMapCard: {
     position: 'absolute',
     bottom: '20px',
     left: '16px',
     right: '16px',
-    background: 'rgba(15, 23, 42, 0.95)',
+    background: 'rgba(10, 10, 12, 0.96)',
     backdropFilter: 'blur(20px)',
-    border: '1px solid rgba(56, 189, 248, 0.4)',
+    border: '1px solid rgba(220, 38, 38, 0.55)',
     borderRadius: '18px',
     padding: '16px 20px',
-    boxShadow: '0 8px 32px rgba(0,0,0,0.6)',
+    boxShadow: '0 8px 32px rgba(0,0,0,0.75)',
     zIndex: 1000
   }
 };

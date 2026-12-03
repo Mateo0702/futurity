@@ -91,7 +91,7 @@ export default function TimelineVisitCard({
   const totalMinutes = (endHour - startHour) * 60;
 
   const effectiveWidthPct = resizingEndMin !== null
-    ? Math.max(3.5, Math.min(((resizingEndMin - visita.startMin) / totalMinutes) * 100, 100 - leftPct))
+    ? Math.max(3.0, Math.min(((resizingEndMin - visita.startMin) / totalMinutes) * 100, 100 - leftPct))
     : widthPct;
 
   const displayTimeLabel = resizingEndMin !== null
@@ -158,10 +158,10 @@ export default function TimelineVisitCard({
       className={`crono-visit-card ${estadoClass} ${isOverdue ? 'is-overdue' : ''} ${esApoyo ? 'es-apoyo' : ''} ${hasConflict ? 'has-conflict' : ''} ${isCompact ? 'is-compact' : ''} ${resizingEndMin !== null ? 'is-resizing' : ''}`}
       style={{
         left: `calc(${leftPct}% + 3px)`,
-        width: `calc(max(${effectiveWidthPct}%, 4.5%) - 6px)`,
+        width: `calc(max(${effectiveWidthPct}%, 3.0%) - 6px)`,
         top: `${topPos}px`,
         ...(isCompact ? { height: `${cardHeight}px` } : { bottom: '8px' }),
-        minWidth: isCompact ? '75px' : '88px',
+        minWidth: isCompact ? '52px' : '56px',
         cursor: isLockedDrag ? 'pointer' : 'grab',
         zIndex: resizingEndMin !== null ? 30 : undefined
       }}

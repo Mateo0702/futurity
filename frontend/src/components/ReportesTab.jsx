@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import html2canvas from 'html2canvas';
 import ReporteArcotelSubTab from './ReporteArcotelSubTab';
 
 const LISTA_HORARIOS_TURNO = [
@@ -266,7 +267,7 @@ function ReportesTab({ token, user, initialSubTab, initialFecha }) {
   }, [reportSubTab, dataCuadroMando, loading, agenteA, agenteB, agenteC, soporteA, soporteB, soporteC]);
 
   const renderCharts = () => {
-    if (!dataCuadroMando) return;
+    if (!dataCuadroMando || !Chart) return;
     const at = dataCuadroMando.atenciones;
     if (!at) return;
 
@@ -274,66 +275,211 @@ function ReportesTab({ token, user, initialSubTab, initialFecha }) {
     const totB = (at.visitas_coordinadas?.[1] || 0) + (at.solventado_llamada?.[1] || 0) + (at.solventado_mensajes?.[1] || 0) + (at.solventado_oficina?.[1] || 0) + (soporteB || 0) + (at.otros?.[1] || 0);
     const totC = (at.visitas_coordinadas?.[2] || 0) + (at.solventado_llamada?.[2] || 0) + (at.solventado_mensajes?.[2] || 0) + (at.solventado_oficina?.[2] || 0) + (soporteC || 0) + (at.otros?.[2] || 0);
 
-    // Chart Agente
+    const buildPieOptions = () => ({
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 200 },
+      layout: { padding: { top: 4, bottom: 4, left: 4, right: 4 } },
+      plugins: {
+        legend: {
+          position: 'bottom',
+          align: 'center',
+          labels: {
+            color: '#0f172a',
+            boxWidth: 9,
+            padding: 6,
+            font: { size: 9.5, weight: '700' },
+            generateLabels: (chart) => {
+              const ds = chart.data.datasets?.[0];
+              const labels = chart.data.labels || [];
+              const values = ds?.data || [];
+              const total = values.reduce((acc, v) => acc + (Number(v) || 0), 0);
+              return labels.map((lbl, idx) => {
+                const val = Number(values[idx] || 0);
+                const pct = total > 0 ? Math.round((val / total) * 100) : 0;
+                return {
+                  text: `${lbl}: ${val} (${pct}%)`,
+                  fillStyle: ds.backgroundColor[idx],
+                  strokeStyle: '#ffffff',
+                  lineWidth: 1,
+                  hidden: !chart.getDataVisibility(idx),
+                  index: idx
+                };
+              });
+            }
+          }
+        },
+        datalabels: {
+          color: '#ffffff',
+          font: { weight: '800', size: 11 },
+          textAlign: 'center',
+          textShadowBlur: 4,
+          textShadowColor: 'rgba(0,0,0,0.45)',
+          formatter: (value, ctx) => {
+            const val = Number(value || 0);
+            if (val <= 0) return null;
+            const total = ctx.dataset.data.reduce((a, b) => a + (Number(b) || 0), 0);
+            const pct = total > 0 ? Math.round((val / total) * 100) : 0;
+            if (pct < 8) return null;
+            return `${val}\n(${pct}%)`;
+          }
+        }
+      }
+    });
+
+    const chartPlugins = window.ChartDataLabels ? [window.ChartDataLabels] : [];
+
+    // Chart Agente (filtrando turnos sin nombre/gestión solo si es 0 para no encimar texto)
     if (chartAgenteRef.current) {
       if (chartAgenteInstance.current) chartAgenteInstance.current.destroy();
+      const rawAgents = [
+        { label: agenteA || 'Turno A', val: totA, color: '#3b82f6' },
+        { label: agenteB || 'Turno B', val: totB, color: '#ef4444' },
+        { label: agenteC || 'Turno C', val: totC, color: '#84cc16' }
+      ];
+      const activeAgents = rawAgents.some(a => a.val > 0) ? rawAgents.filter(a => a.val > 0) : rawAgents;
       chartAgenteInstance.current = new Chart(chartAgenteRef.current, {
         type: 'pie',
         data: {
-          labels: [agenteA || 'Turno A', agenteB || 'Turno B', agenteC || 'Turno C'],
+          labels: activeAgents.map(a => a.label),
           datasets: [{
-            data: [totA, totB, totC],
-            backgroundColor: ['#4f46e5', '#10b981', '#ea580c'],
-            borderWidth: 1
+            data: activeAgents.map(a => a.val),
+            backgroundColor: activeAgents.map(a => a.color),
+            borderColor: '#ffffff',
+            borderWidth: 2
           }]
         },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { position: 'bottom', labels: { color: '#94a3b8', font: { size: 11 } } } }
-        }
+        plugins: chartPlugins,
+        options: buildPieOptions()
       });
     }
 
-    // Chart Tipo
+    // Chart Tipo (ocultar categorías en 0 para evitar '0; 0%' encimado)
     if (chartTipoRef.current) {
       if (chartTipoInstance.current) chartTipoInstance.current.destroy();
-      const catData = [
-        (at.visitas_coordinadas?.[0] || 0) + (at.visitas_coordinadas?.[1] || 0) + (at.visitas_coordinadas?.[2] || 0),
-        (at.solventado_llamada?.[0] || 0) + (at.solventado_llamada?.[1] || 0) + (at.solventado_llamada?.[2] || 0),
-        (at.solventado_mensajes?.[0] || 0) + (at.solventado_mensajes?.[1] || 0) + (at.solventado_mensajes?.[2] || 0),
-        (at.solventado_oficina?.[0] || 0) + (at.solventado_oficina?.[1] || 0) + (at.solventado_oficina?.[2] || 0),
-        (soporteA + soporteB + soporteC),
-        (at.otros?.[0] || 0) + (at.otros?.[1] || 0) + (at.otros?.[2] || 0)
+      const rawTipos = [
+        { label: 'Visitas Coord.', val: (at.visitas_coordinadas?.[0] || 0) + (at.visitas_coordinadas?.[1] || 0) + (at.visitas_coordinadas?.[2] || 0), color: '#2563eb' },
+        { label: 'Solv. Llamada', val: (at.solventado_llamada?.[0] || 0) + (at.solventado_llamada?.[1] || 0) + (at.solventado_llamada?.[2] || 0), color: '#dc2626' },
+        { label: 'Solv. Mensajes', val: (at.solventado_mensajes?.[0] || 0) + (at.solventado_mensajes?.[1] || 0) + (at.solventado_mensajes?.[2] || 0), color: '#84cc16' },
+        { label: 'Solv. Oficina', val: (at.solventado_oficina?.[0] || 0) + (at.solventado_oficina?.[1] || 0) + (at.solventado_oficina?.[2] || 0), color: '#7c3aed' },
+        { label: 'Soporte Téc.', val: (soporteA + soporteB + soporteC), color: '#06b6d4' },
+        { label: 'Info / Otros', val: (at.otros?.[0] || 0) + (at.otros?.[1] || 0) + (at.otros?.[2] || 0), color: '#f97316' }
       ];
+      const activeTipos = rawTipos.some(t => t.val > 0) ? rawTipos.filter(t => t.val > 0) : rawTipos;
 
       chartTipoInstance.current = new Chart(chartTipoRef.current, {
         type: 'pie',
         data: {
-          labels: [
-            "Visitas Coordinadas",
-            "Solventado por Llamada",
-            "Solventado por Mensajes",
-            "Solventado en Oficina",
-            "Soporte a Técnicos VT / INST",
-            "Info / Transferencias - Otros"
-          ],
+          labels: activeTipos.map(t => t.label),
           datasets: [{
-            data: catData,
-            backgroundColor: ['#6366f1', '#3b82f6', '#ec4899', '#14b8a6', '#f59e0b', '#64748b'],
-            borderWidth: 1
+            data: activeTipos.map(t => t.val),
+            backgroundColor: activeTipos.map(t => t.color),
+            borderColor: '#ffffff',
+            borderWidth: 2
           }]
         },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { position: 'bottom', labels: { color: '#94a3b8', font: { size: 10 } } } }
-        }
+        plugins: chartPlugins,
+        options: buildPieOptions()
       });
     }
+
+    // Reajustar tamaño tras estabilizarse el CSS Grid (evita pies desplazados)
+    setTimeout(() => {
+      try {
+        chartAgenteInstance.current?.resize();
+        chartTipoInstance.current?.resize();
+      } catch (e) {}
+    }, 80);
   };
 
+  const reportCaptureRef = useRef(null);
   const [downloadingExcel, setDownloadingExcel] = useState(false);
+  const [exportingImg, setExportingImg] = useState(false);
+  const [copiedImgFeedback, setCopiedImgFeedback] = useState(false);
+
+  const handleExportReportImage = async (mode = 'download') => {
+    const el = reportCaptureRef.current;
+    if (!el || exportingImg) return;
+    setExportingImg(true);
+    try {
+      const origCanvases = Array.from(el.querySelectorAll('canvas'));
+      const canvasImages = origCanvases.map((c) => {
+        try {
+          return c.toDataURL('image/png');
+        } catch {
+          return null;
+        }
+      });
+
+      const canvas = await html2canvas(el, {
+        scale: 2,
+        backgroundColor: '#ffffff',
+        useCORS: true,
+        logging: false,
+        onclone: (clonedDoc) => {
+          const root = clonedDoc.querySelector('[data-report-capture="true"]');
+          if (root) {
+            root.style.width = reportSubTab === 'cuadro-mando' ? '1280px' : '980px';
+            root.style.maxWidth = 'none';
+            root.style.boxShadow = 'none';
+            root.querySelectorAll('[data-expand-on-capture="true"]').forEach((node) => {
+              node.style.maxHeight = 'none';
+              node.style.overflow = 'visible';
+            });
+            // Reemplazar canvas en vivo por su snapshot PNG centrado para evitar desplazamientos al reescalar
+            const clonedCanvases = Array.from(root.querySelectorAll('canvas'));
+            clonedCanvases.forEach((cNode, idx) => {
+              const dataUrl = canvasImages[idx];
+              if (dataUrl && cNode.parentNode) {
+                const img = clonedDoc.createElement('img');
+                img.src = dataUrl;
+                img.style.display = 'block';
+                img.style.margin = '0 auto';
+                img.style.maxWidth = '100%';
+                img.style.maxHeight = '100%';
+                img.style.objectFit = 'contain';
+                cNode.parentNode.replaceChild(img, cNode);
+              }
+            });
+          }
+        }
+      });
+
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png', 1.0));
+      if (!blob) throw new Error('No se pudo generar la imagen PNG.');
+
+      const tabSlug =
+        reportSubTab === 'cuadro-mando' ? 'Reporte_General' :
+          reportSubTab === 'actividades' ? 'Resumen_Tecnicos' :
+            'Visitas_Dia_Siguiente';
+      const filename = `${tabSlug}_${fecha}.png`;
+
+      if (mode === 'copy' && navigator.clipboard && window.ClipboardItem) {
+        try {
+          await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })]);
+          setCopiedImgFeedback(true);
+          setTimeout(() => setCopiedImgFeedback(false), 2600);
+          return;
+        } catch (clipErr) {
+          console.warn('Clipboard image write failed, falling back to PNG download:', clipErr);
+        }
+      }
+
+      const blobUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(blobUrl);
+    } catch (err) {
+      console.error('Error exportando imagen:', err);
+      alert('No se pudo generar la imagen del reporte. Intenta nuevamente.');
+    } finally {
+      setExportingImg(false);
+    }
+  };
 
   const handleDownloadExcel = async () => {
     setDownloadingExcel(true);
@@ -495,7 +641,7 @@ function ReportesTab({ token, user, initialSubTab, initialFecha }) {
 
   return (
     <div id="tab-reportes" className="tab-content active" style={{ display: 'block', padding: '25px', overflowY: 'auto', flexGrow: 1 }}>
-      
+
       {/* Hero Banner */}
       <div style={{ background: 'var(--card-bg)', padding: '24px 30px', borderRadius: '20px', marginBottom: '25px', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', gap: '16px', boxShadow: 'var(--shadow-sm)' }}>
         <div style={{ background: 'rgba(16, 185, 129, 0.12)', color: '#059669', width: '52px', height: '52px', borderRadius: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.6rem', flexShrink: 0 }}>
@@ -585,689 +731,812 @@ function ReportesTab({ token, user, initialSubTab, initialFecha }) {
         <ReporteArcotelSubTab token={token} />
       ) : (
         <>
-      {/* Filtros de Fecha y Acciones */}
-      <div style={{ background: 'var(--card-bg)', padding: '20px 24px', borderRadius: '20px', border: '1px solid var(--border-color)', marginBottom: '25px', boxShadow: 'var(--shadow-sm)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '16px' }}>
-          <div style={{ flex: 1, minWidth: '220px' }}>
-            <label style={{ fontWeight: 800, color: 'var(--text-main)', fontSize: '0.82rem', marginBottom: '6px', display: 'block', textTransform: 'uppercase' }}>
-              Fecha del Reporte:
-            </label>
-            <input
-              type="date"
-              value={fecha}
-              onChange={(e) => setFecha(e.target.value)}
-              style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 600 }}
-            />
-          </div>
-
-          {(reportSubTab === 'calidad' || reportSubTab === 'actividades') && (
-            <div style={{ flex: 1, minWidth: '180px' }}>
-              <label style={{ fontWeight: 800, color: 'var(--text-main)', fontSize: '0.82rem', marginBottom: '6px', display: 'block', textTransform: 'uppercase' }}>
-                Tipo de Servicio:
-              </label>
-              <select
-                value={tipoServicio}
-                onChange={(e) => setTipoServicio(e.target.value)}
-                style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 700, height: '44px' }}
-              >
-                <option value="0">Visitas de Soporte</option>
-                <option value="1">Instalaciones</option>
-              </select>
-            </div>
-          )}
-
-          {reportSubTab === 'calidad' && (
-            <>
-              <div style={{ flex: 1, minWidth: '200px' }}>
-                <label style={{ fontWeight: 800, color: 'var(--text-main)', fontSize: '0.82rem', marginBottom: '6px', display: 'block', textTransform: 'uppercase' }}>
-                  <i className="fa-solid fa-user-gear"></i> Técnico:
-                </label>
-                <select
-                  value={tecnicoFiltro}
-                  onChange={(e) => setTecnicoFiltro(e.target.value)}
-                  style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 700, height: '44px' }}
-                >
-                  <option value="TODOS">Todos los Técnicos</option>
-                  {tecnicosList.map(t => (
-                    <option key={t.id_tecnico} value={t.nombre}>{t.nombre}</option>
-                  ))}
-                </select>
-              </div>
-
+          {/* Filtros de Fecha y Acciones */}
+          <div style={{ background: 'var(--card-bg)', padding: '20px 24px', borderRadius: '20px', border: '1px solid var(--border-color)', marginBottom: '25px', boxShadow: 'var(--shadow-sm)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '16px' }}>
               <div style={{ flex: 1, minWidth: '220px' }}>
                 <label style={{ fontWeight: 800, color: 'var(--text-main)', fontSize: '0.82rem', marginBottom: '6px', display: 'block', textTransform: 'uppercase' }}>
-                  <i className="fa-solid fa-filter"></i> Soluciones:
+                  Fecha del Reporte:
                 </label>
-                <select
-                  value={todasSoluciones}
-                  onChange={(e) => setTodasSoluciones(e.target.value)}
-                  style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 700, height: '44px' }}
-                >
-                  <option value="1">Todas (Efectivas, Parciales, FO)</option>
-                  <option value="0">Solo Visitas Efectivas</option>
-                </select>
+                <input
+                  type="date"
+                  value={fecha}
+                  onChange={(e) => setFecha(e.target.value)}
+                  style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 600 }}
+                />
               </div>
-            </>
-          )}
 
-          <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={loadReportData}
-              style={{ background: 'var(--profile-bg)', color: 'var(--text-main)', border: '1px solid var(--border-color)', padding: '11px 20px', borderRadius: '12px', fontWeight: 800, fontSize: '0.9rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
-            >
-              <i className="fa-solid fa-arrows-rotate"></i> Actualizar Vista
-            </button>
+              {(reportSubTab === 'calidad' || reportSubTab === 'actividades') && (
+                <div style={{ flex: 1, minWidth: '180px' }}>
+                  <label style={{ fontWeight: 800, color: 'var(--text-main)', fontSize: '0.82rem', marginBottom: '6px', display: 'block', textTransform: 'uppercase' }}>
+                    Tipo de Servicio:
+                  </label>
+                  <select
+                    value={tipoServicio}
+                    onChange={(e) => setTipoServicio(e.target.value)}
+                    style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 700, height: '44px' }}
+                  >
+                    <option value="0">Visitas de Soporte</option>
+                    <option value="1">Instalaciones</option>
+                  </select>
+                </div>
+              )}
 
-            {reportSubTab === 'cuadro-mando' && (
-              <button
-                type="button"
-                onClick={handleShareLink}
-                style={{ background: '#4f46e5', color: 'white', border: 'none', padding: '11px 20px', borderRadius: '12px', fontWeight: 800, fontSize: '0.9rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 4px 12px rgba(79, 70, 229, 0.25)' }}
-              >
-                <i className="fa-solid fa-share-nodes"></i> Compartir Link
-              </button>
-            )}
-
-            <button
-              type="button"
-              disabled={downloadingExcel}
-              onClick={handleDownloadExcel}
-              style={{
-                background: reportSubTab === 'calidad' ? '#16a34a' : reportSubTab === 'actividades' ? '#ea580c' : reportSubTab === 'dia-siguiente' ? '#0284c7' : '#1f497d',
-                color: 'white', border: 'none', padding: '11px 24px', borderRadius: '12px', fontWeight: 800, fontSize: '0.9rem', cursor: downloadingExcel ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '8px', boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)', opacity: downloadingExcel ? 0.7 : 1
-              }}
-            >
-              <i className={`fa-solid ${downloadingExcel ? 'fa-spinner fa-spin' : 'fa-file-excel'}`}></i>
-              {downloadingExcel ? 'Generando Excel...' : 'Descargar Reporte Excel'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Configuración de Turnos del Cuadro de Mando (Visible solo en 'cuadro-mando') */}
-      {reportSubTab === 'cuadro-mando' && (
-        <div style={{ background: 'var(--card-bg)', borderRadius: '20px', border: '1px solid var(--border-color)', padding: '20px 24px', marginBottom: '25px', boxShadow: 'var(--shadow-sm)' }}>
-          <h4 style={{ margin: '0 0 15px 0', color: 'var(--text-main)', fontWeight: 800, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <i className="fa-solid fa-sliders" style={{ color: '#4f46e5' }}></i> Configuración de Turnos y Gestión Manual
-          </h4>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '16px' }}>
-            {/* Turno A */}
-            <div style={{ background: 'var(--profile-bg)', padding: '16px', borderRadius: '14px', border: '1px solid var(--border-color)' }}>
-              <strong style={{ color: '#4f46e5', display: 'block', marginBottom: '10px', fontSize: '0.85rem' }}>TURNO A</strong>
-              <div style={{ marginBottom: '10px' }}>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Asesor:</label>
-                <select value={agenteA} onChange={(e) => handleAgenteChange('A', e.target.value)} style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)' }}>
-                  {agentesList.map((a, i) => <option key={i} value={a}>{a}</option>)}
-                  <option value="Sin asignar">Sin asignar</option>
-                </select>
-              </div>
-              <div style={{ marginBottom: '10px' }}>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Horario:</label>
-                <select 
-                  value={horarioA} 
-                  onChange={(e) => handleHorarioChange('A', e.target.value)} 
-                  style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 600 }}
-                >
-                  {LISTA_HORARIOS_TURNO.map((h, i) => <option key={i} value={h}>{h}</option>)}
-                  {!LISTA_HORARIOS_TURNO.includes(horarioA) && horarioA && <option value={horarioA}>{horarioA}</option>}
-                </select>
-              </div>
-              <div>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Soporte Técnicos VT (Manual):</label>
-                <input type="number" min="0" value={soporteA} onChange={(e) => handleSoporteChange('A', e.target.value)} style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)' }} />
-              </div>
-            </div>
-
-            {/* Turno B */}
-            <div style={{ background: 'var(--profile-bg)', padding: '16px', borderRadius: '14px', border: '1px solid var(--border-color)' }}>
-              <strong style={{ color: '#10b981', display: 'block', marginBottom: '10px', fontSize: '0.85rem' }}>TURNO B</strong>
-              <div style={{ marginBottom: '10px' }}>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Asesor:</label>
-                <select value={agenteB} onChange={(e) => handleAgenteChange('B', e.target.value)} style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)' }}>
-                  {agentesList.map((a, i) => <option key={i} value={a}>{a}</option>)}
-                  <option value="Sin asignar">Sin asignar</option>
-                </select>
-              </div>
-              <div style={{ marginBottom: '10px' }}>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Horario:</label>
-                <select 
-                  value={horarioB} 
-                  onChange={(e) => handleHorarioChange('B', e.target.value)} 
-                  style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 600 }}
-                >
-                  {LISTA_HORARIOS_TURNO.map((h, i) => <option key={i} value={h}>{h}</option>)}
-                  {!LISTA_HORARIOS_TURNO.includes(horarioB) && horarioB && <option value={horarioB}>{horarioB}</option>}
-                </select>
-              </div>
-              <div>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Soporte Técnicos VT (Manual):</label>
-                <input type="number" min="0" value={soporteB} onChange={(e) => handleSoporteChange('B', e.target.value)} style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)' }} />
-              </div>
-            </div>
-
-            {/* Turno C */}
-            <div style={{ background: 'var(--profile-bg)', padding: '16px', borderRadius: '14px', border: '1px solid var(--border-color)' }}>
-              <strong style={{ color: '#ea580c', display: 'block', marginBottom: '10px', fontSize: '0.85rem' }}>TURNO C</strong>
-              <div style={{ marginBottom: '10px' }}>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Asesor:</label>
-                <select value={agenteC} onChange={(e) => handleAgenteChange('C', e.target.value)} style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)' }}>
-                  {agentesList.map((a, i) => <option key={i} value={a}>{a}</option>)}
-                  <option value="Sin asignar">Sin asignar</option>
-                </select>
-              </div>
-              <div style={{ marginBottom: '10px' }}>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Horario:</label>
-                <select 
-                  value={horarioC} 
-                  onChange={(e) => handleHorarioChange('C', e.target.value)} 
-                  style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 600 }}
-                >
-                  {LISTA_HORARIOS_TURNO.map((h, i) => <option key={i} value={h}>{h}</option>)}
-                  {!LISTA_HORARIOS_TURNO.includes(horarioC) && horarioC && <option value={horarioC}>{horarioC}</option>}
-                </select>
-              </div>
-              <div>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Soporte Técnicos VT (Manual):</label>
-                <input type="number" min="0" value={soporteC} onChange={(e) => handleSoporteChange('C', e.target.value)} style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)' }} />
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* KPI Conteo Global */}
-      {reportSubTab !== 'cuadro-mando' && (
-        <div style={{ background: 'var(--card-bg)', borderRadius: '20px', border: '1px solid var(--border-color)', padding: '20px 24px', marginBottom: '25px', display: 'flex', alignItems: 'center', gap: '16px', boxShadow: 'var(--shadow-sm)' }}>
-          <div style={{ background: 'rgba(5, 150, 105, 0.12)', color: '#059669', width: '48px', height: '48px', borderRadius: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.4rem' }}>
-            <i className="fa-solid fa-chart-line"></i>
-          </div>
-          <div>
-            <span style={{ fontSize: '0.78rem', color: 'var(--sidebar-text)', fontWeight: 800, textTransform: 'uppercase' }}>
-              Total Visitas / Actividades Registradas en Vista Previa
-            </span>
-            <h3 style={{ margin: 0, fontSize: '1.9rem', color: 'var(--text-main)', fontWeight: 900 }}>
-              {totalKpi}
-            </h3>
-          </div>
-        </div>
-      )}
-
-      {/* Previsualización de Datos */}
-      <div style={{ background: 'var(--card-bg)', borderRadius: '24px', border: '1px solid var(--border-color)', padding: '26px', boxShadow: 'var(--shadow-sm)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', borderBottom: '1px solid var(--border-color)', paddingBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
-          <h3 style={{ margin: 0, color: 'var(--text-main)', fontSize: '1.25rem', fontWeight: 850, display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <i className="fa-solid fa-magnifying-glass-chart" style={{ color: 'var(--primary)' }}></i>
-            {reportSubTab === 'calidad' && 'Previsualización: Detalle de Visitas (Calidad)'}
-            {reportSubTab === 'actividades' && 'Previsualización: Resumen por Técnico'}
-            {reportSubTab === 'dia-siguiente' && 'Previsualización: Visitas del Día Siguiente'}
-            {reportSubTab === 'cuadro-mando' && 'Previsualización: Cuadro de Mando Diario'}
-          </h3>
-
-          {reportSubTab === 'calidad' && (
-            <div style={{ display: 'flex', gap: '6px', background: 'var(--profile-bg)', padding: '4px', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
-              <button
-                type="button"
-                onClick={() => setViewModeHandler('table')}
-                style={{ border: 'none', background: calidadViewMode === 'table' ? 'var(--primary)' : 'transparent', color: calidadViewMode === 'table' ? 'white' : 'var(--sidebar-text)', padding: '6px 14px', fontSize: '0.8rem', fontWeight: 800, borderRadius: '8px', cursor: 'pointer' }}
-              >
-                <i className="fa-solid fa-table"></i> Vista Tabla
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewModeHandler('cards')}
-                style={{ border: 'none', background: calidadViewMode === 'cards' ? 'var(--primary)' : 'transparent', color: calidadViewMode === 'cards' ? 'white' : 'var(--sidebar-text)', padding: '6px 14px', fontSize: '0.8rem', fontWeight: 800, borderRadius: '8px', cursor: 'pointer' }}
-              >
-                <i className="fa-solid fa-table-cells-large"></i> Fichas de Auditoría
-              </button>
-            </div>
-          )}
-        </div>
-
-        {loading ? (
-          <div style={{ textAlign: 'center', padding: '60px 0', color: 'var(--sidebar-text)' }}>
-            <i className="fa-solid fa-spinner fa-spin" style={{ fontSize: '2.5rem', color: 'var(--primary)', marginBottom: '15px' }}></i>
-            <p style={{ margin: 0, fontWeight: 700 }}>Generando vista previa del reporte...</p>
-          </div>
-        ) : (
-          <>
-            {/* SUBTAB 1: CALIDAD */}
-            {reportSubTab === 'calidad' && (
-              <>
-                {calidadViewMode === 'table' ? (
-                  <div style={{ overflowX: 'auto', maxHeight: '550px', borderRadius: '14px', border: '1px solid var(--border-color)' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.88rem' }}>
-                      <thead>
-                        <tr style={{ background: 'var(--profile-bg)', borderBottom: '1px solid var(--border-color)', color: 'var(--sidebar-text)', fontWeight: 800 }}>
-                          <th style={{ padding: '14px 16px', textAlign: 'center', width: '50px' }}>#</th>
-                          <th style={{ padding: '14px 16px' }}>Fecha Registro</th>
-                          <th style={{ padding: '14px 16px', textAlign: 'center' }}>Contrato</th>
-                          <th style={{ padding: '14px 16px' }}>Cliente</th>
-                          <th style={{ padding: '14px 16px' }}>Teléfonos</th>
-                          <th style={{ padding: '14px 16px' }}>Sector</th>
-                          <th style={{ padding: '14px 16px' }}>Servicio</th>
-                          <th style={{ padding: '14px 16px' }}>Solución Técnico</th>
-                          <th style={{ padding: '14px 16px' }}>Observación Técnico</th>
-                          <th style={{ padding: '14px 16px' }}>Técnico(s)</th>
-                          <th style={{ padding: '14px 16px' }}>Finalización</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {dataCalidad.length > 0 ? (
-                          dataCalidad.map((v, idx) => (
-                            <tr key={idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                              <td style={{ padding: '14px 16px', textAlign: 'center', fontWeight: 800 }}>{idx + 1}</td>
-                              <td style={{ padding: '14px 16px', color: 'var(--sidebar-text)', whiteSpace: 'nowrap' }}>{fmtDt(v.fecha_registro)}</td>
-                              <td style={{ padding: '14px 16px', textAlign: 'center' }}>
-                                <span style={{ background: 'rgba(2, 132, 199, 0.12)', color: '#0284c7', padding: '4px 8px', borderRadius: '6px', fontWeight: 800, fontSize: '0.78rem' }}>
-                                  {v.contrato || '-'}
-                                </span>
-                              </td>
-                              <td style={{ padding: '14px 16px', fontWeight: 800, color: 'var(--text-main)' }}>{v.cliente}</td>
-                              <td style={{ padding: '14px 16px', color: 'var(--sidebar-text)' }}>{v.telefonos || ''}</td>
-                              <td style={{ padding: '14px 16px', fontWeight: 700 }}>{v.sector}</td>
-                              <td style={{ padding: '14px 16px' }}>
-                                <span style={{ background: '#e0f2fe', color: '#0369a1', fontSize: '0.75rem', fontWeight: 800, padding: '3px 8px', borderRadius: '6px' }}>
-                                  {v.servicio || ''}
-                                </span>
-                              </td>
-                              <td style={{ padding: '14px 16px', color: '#16a34a', fontWeight: 600, maxWidth: '200px' }}>{v.solucion_tecnico || ''}</td>
-                              <td style={{ padding: '14px 16px', color: 'var(--sidebar-text)', fontStyle: 'italic', maxWidth: '220px' }}>{v.observacion_tecnico || 'Sin observaciones.'}</td>
-                              <td style={{ padding: '14px 16px', fontWeight: 700, color: '#4f46e5' }}>
-                                {v.tecnico_principal}{v.tecnico_apoyo ? ` / ${v.tecnico_apoyo}` : ''}
-                              </td>
-                              <td style={{ padding: '14px 16px', fontWeight: 700, whiteSpace: 'nowrap' }}>{fmtDt(v.hora_fin_visita)}</td>
-                            </tr>
-                          ))
-                        ) : (
-                          <tr>
-                            <td colSpan="11" style={{ padding: '50px', textAlign: 'center', color: 'var(--sidebar-text)', fontWeight: 600 }}>
-                              No hay visitas efectivas registradas en esta fecha.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
+              {reportSubTab === 'calidad' && (
+                <>
+                  <div style={{ flex: 1, minWidth: '200px' }}>
+                    <label style={{ fontWeight: 800, color: 'var(--text-main)', fontSize: '0.82rem', marginBottom: '6px', display: 'block', textTransform: 'uppercase' }}>
+                      <i className="fa-solid fa-user-gear"></i> Técnico:
+                    </label>
+                    <select
+                      value={tecnicoFiltro}
+                      onChange={(e) => setTecnicoFiltro(e.target.value)}
+                      style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 700, height: '44px' }}
+                    >
+                      <option value="TODOS">Todos los Técnicos</option>
+                      {tecnicosList.map(t => (
+                        <option key={t.id_tecnico} value={t.nombre}>{t.nombre}</option>
+                      ))}
+                    </select>
                   </div>
-                ) : (
-                  /* Cards View */
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '20px', maxHeight: '580px', overflowY: 'auto', paddingRight: '4px' }}>
-                    {dataCalidad.length > 0 ? (
-                      dataCalidad.map((v, idx) => {
-                        const solBadge = getSolucionBadge(v.solucion_tecnico);
-                        const extraPhotos = [v.foto_extra_1, v.foto_extra_2, v.foto_extra_3, v.foto_extra_4].filter(Boolean);
 
-                        return (
-                          <div key={idx} style={{ background: 'var(--profile-bg)', borderRadius: '16px', border: '1px solid var(--border-color)', borderLeft: `5px solid ${solBadge.borderCard}`, padding: '22px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>
-                              <div>
-                                <span style={{ fontSize: '0.8rem', color: 'var(--primary)', fontWeight: 800, textTransform: 'uppercase' }}>Contrato #{v.contrato || '-'}</span>
-                                <h4 style={{ margin: '4px 0 0 0', fontSize: '1.2rem', color: 'var(--text-main)', fontWeight: 850 }}>{v.cliente}</h4>
-                                <div style={{ fontSize: '0.85rem', color: 'var(--sidebar-text)', marginTop: '4px', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-                                  <span>📞 {v.telefonos}</span>
-                                  <span>|</span>
-                                  <span>📍 Sector: {v.sector}</span>
-                                  <span>|</span>
-                                  <span>🆔 VT-{v.id_visita}</span>
+                  <div style={{ flex: 1, minWidth: '220px' }}>
+                    <label style={{ fontWeight: 800, color: 'var(--text-main)', fontSize: '0.82rem', marginBottom: '6px', display: 'block', textTransform: 'uppercase' }}>
+                      <i className="fa-solid fa-filter"></i> Soluciones:
+                    </label>
+                    <select
+                      value={todasSoluciones}
+                      onChange={(e) => setTodasSoluciones(e.target.value)}
+                      style={{ width: '100%', padding: '10px 14px', borderRadius: '12px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 700, height: '44px' }}
+                    >
+                      <option value="1">Todas (Efectivas, Parciales, FO)</option>
+                      <option value="0">Solo Visitas Efectivas</option>
+                    </select>
+                  </div>
+                </>
+              )}
+
+              <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={loadReportData}
+                  style={{ background: 'var(--profile-bg)', color: 'var(--text-main)', border: '1px solid var(--border-color)', padding: '11px 20px', borderRadius: '12px', fontWeight: 800, fontSize: '0.9rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
+                >
+                  <i className="fa-solid fa-arrows-rotate"></i> Actualizar Vista
+                </button>
+
+                {reportSubTab === 'cuadro-mando' && (
+                  <button
+                    type="button"
+                    onClick={handleShareLink}
+                    style={{ background: '#4f46e5', color: 'white', border: 'none', padding: '11px 18px', borderRadius: '12px', fontWeight: 800, fontSize: '0.88rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 4px 12px rgba(79, 70, 229, 0.25)' }}
+                  >
+                    <i className="fa-solid fa-share-nodes"></i> Compartir Link
+                  </button>
+                )}
+
+                {(reportSubTab === 'cuadro-mando' || reportSubTab === 'actividades' || reportSubTab === 'dia-siguiente') && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={exportingImg || loading}
+                      onClick={() => handleExportReportImage('copy')}
+                      style={{
+                        background: copiedImgFeedback ? '#16a34a' : '#0f172a',
+                        color: 'white', border: 'none', padding: '11px 18px', borderRadius: '12px', fontWeight: 800, fontSize: '0.88rem',
+                        cursor: exportingImg ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '7px',
+                        boxShadow: '0 4px 12px rgba(15, 23, 42, 0.2)', opacity: exportingImg ? 0.7 : 1
+                      }}
+                    >
+                      <i className={`fa-solid ${copiedImgFeedback ? 'fa-check' : 'fa-copy'}`}></i>
+                      {copiedImgFeedback ? '¡Imagen Copiada!' : 'Copiar Imagen'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={exportingImg || loading}
+                      onClick={() => handleExportReportImage('download')}
+                      style={{
+                        background: '#dc2626',
+                        color: 'white', border: 'none', padding: '11px 18px', borderRadius: '12px', fontWeight: 800, fontSize: '0.88rem',
+                        cursor: exportingImg ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '7px',
+                        boxShadow: '0 4px 12px rgba(220, 38, 38, 0.25)', opacity: exportingImg ? 0.7 : 1
+                      }}
+                    >
+                      <i className={`fa-solid ${exportingImg ? 'fa-spinner fa-spin' : 'fa-camera'}`}></i>
+                      {exportingImg ? 'Generando...' : 'Descargar Imagen (PNG)'}
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  disabled={downloadingExcel}
+                  onClick={handleDownloadExcel}
+                  style={{
+                    background: reportSubTab === 'calidad' ? '#16a34a' : reportSubTab === 'actividades' ? '#ea580c' : reportSubTab === 'dia-siguiente' ? '#0284c7' : '#1f497d',
+                    color: 'white', border: 'none', padding: '11px 24px', borderRadius: '12px', fontWeight: 800, fontSize: '0.9rem', cursor: downloadingExcel ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '8px', boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)', opacity: downloadingExcel ? 0.7 : 1
+                  }}
+                >
+                  <i className={`fa-solid ${downloadingExcel ? 'fa-spinner fa-spin' : 'fa-file-excel'}`}></i>
+                  {downloadingExcel ? 'Generando Excel...' : 'Descargar Reporte Excel'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Configuración de Turnos del Cuadro de Mando (Visible solo en 'cuadro-mando') */}
+          {reportSubTab === 'cuadro-mando' && (
+            <div style={{ background: 'var(--card-bg)', borderRadius: '20px', border: '1px solid var(--border-color)', padding: '20px 24px', marginBottom: '25px', boxShadow: 'var(--shadow-sm)' }}>
+              <h4 style={{ margin: '0 0 15px 0', color: 'var(--text-main)', fontWeight: 800, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <i className="fa-solid fa-sliders" style={{ color: '#4f46e5' }}></i> Configuración de Turnos y Gestión Manual
+              </h4>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '16px' }}>
+                {/* Turno A */}
+                <div style={{ background: 'var(--profile-bg)', padding: '16px', borderRadius: '14px', border: '1px solid var(--border-color)' }}>
+                  <strong style={{ color: '#4f46e5', display: 'block', marginBottom: '10px', fontSize: '0.85rem' }}>TURNO A</strong>
+                  <div style={{ marginBottom: '10px' }}>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Asesor:</label>
+                    <select value={agenteA} onChange={(e) => handleAgenteChange('A', e.target.value)} style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)' }}>
+                      {agentesList.map((a, i) => <option key={i} value={a}>{a}</option>)}
+                      <option value="Sin asignar">Sin asignar</option>
+                    </select>
+                  </div>
+                  <div style={{ marginBottom: '10px' }}>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Horario:</label>
+                    <select
+                      value={horarioA}
+                      onChange={(e) => handleHorarioChange('A', e.target.value)}
+                      style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 600 }}
+                    >
+                      {LISTA_HORARIOS_TURNO.map((h, i) => <option key={i} value={h}>{h}</option>)}
+                      {!LISTA_HORARIOS_TURNO.includes(horarioA) && horarioA && <option value={horarioA}>{horarioA}</option>}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Soporte Técnicos VT (Manual):</label>
+                    <input type="number" min="0" value={soporteA} onChange={(e) => handleSoporteChange('A', e.target.value)} style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)' }} />
+                  </div>
+                </div>
+
+                {/* Turno B */}
+                <div style={{ background: 'var(--profile-bg)', padding: '16px', borderRadius: '14px', border: '1px solid var(--border-color)' }}>
+                  <strong style={{ color: '#10b981', display: 'block', marginBottom: '10px', fontSize: '0.85rem' }}>TURNO B</strong>
+                  <div style={{ marginBottom: '10px' }}>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Asesor:</label>
+                    <select value={agenteB} onChange={(e) => handleAgenteChange('B', e.target.value)} style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)' }}>
+                      {agentesList.map((a, i) => <option key={i} value={a}>{a}</option>)}
+                      <option value="Sin asignar">Sin asignar</option>
+                    </select>
+                  </div>
+                  <div style={{ marginBottom: '10px' }}>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Horario:</label>
+                    <select
+                      value={horarioB}
+                      onChange={(e) => handleHorarioChange('B', e.target.value)}
+                      style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 600 }}
+                    >
+                      {LISTA_HORARIOS_TURNO.map((h, i) => <option key={i} value={h}>{h}</option>)}
+                      {!LISTA_HORARIOS_TURNO.includes(horarioB) && horarioB && <option value={horarioB}>{horarioB}</option>}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Soporte Técnicos VT (Manual):</label>
+                    <input type="number" min="0" value={soporteB} onChange={(e) => handleSoporteChange('B', e.target.value)} style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)' }} />
+                  </div>
+                </div>
+
+                {/* Turno C */}
+                <div style={{ background: 'var(--profile-bg)', padding: '16px', borderRadius: '14px', border: '1px solid var(--border-color)' }}>
+                  <strong style={{ color: '#ea580c', display: 'block', marginBottom: '10px', fontSize: '0.85rem' }}>TURNO C</strong>
+                  <div style={{ marginBottom: '10px' }}>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Asesor:</label>
+                    <select value={agenteC} onChange={(e) => handleAgenteChange('C', e.target.value)} style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)' }}>
+                      {agentesList.map((a, i) => <option key={i} value={a}>{a}</option>)}
+                      <option value="Sin asignar">Sin asignar</option>
+                    </select>
+                  </div>
+                  <div style={{ marginBottom: '10px' }}>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Horario:</label>
+                    <select
+                      value={horarioC}
+                      onChange={(e) => handleHorarioChange('C', e.target.value)}
+                      style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)', fontWeight: 600 }}
+                    >
+                      {LISTA_HORARIOS_TURNO.map((h, i) => <option key={i} value={h}>{h}</option>)}
+                      {!LISTA_HORARIOS_TURNO.includes(horarioC) && horarioC && <option value={horarioC}>{horarioC}</option>}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', display: 'block', marginBottom: '4px' }}>Soporte Técnicos VT (Manual):</label>
+                    <input type="number" min="0" value={soporteC} onChange={(e) => handleSoporteChange('C', e.target.value)} style={{ width: '100%', padding: '8px 12px', fontSize: '0.85rem', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--card-bg)', color: 'var(--text-main)' }} />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* KPI Conteo Global */}
+          {reportSubTab !== 'cuadro-mando' && (
+            <div style={{ background: 'var(--card-bg)', borderRadius: '20px', border: '1px solid var(--border-color)', padding: '20px 24px', marginBottom: '25px', display: 'flex', alignItems: 'center', gap: '16px', boxShadow: 'var(--shadow-sm)' }}>
+              <div style={{ background: 'rgba(5, 150, 105, 0.12)', color: '#059669', width: '48px', height: '48px', borderRadius: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.4rem' }}>
+                <i className="fa-solid fa-chart-line"></i>
+              </div>
+              <div>
+                <span style={{ fontSize: '0.78rem', color: 'var(--sidebar-text)', fontWeight: 800, textTransform: 'uppercase' }}>
+                  Total Visitas / Actividades Registradas en Vista Previa
+                </span>
+                <h3 style={{ margin: 0, fontSize: '1.9rem', color: 'var(--text-main)', fontWeight: 900 }}>
+                  {totalKpi}
+                </h3>
+              </div>
+            </div>
+          )}
+
+          {/* Previsualización de Datos */}
+          <div style={{ background: 'var(--card-bg)', borderRadius: '24px', border: '1px solid var(--border-color)', padding: '26px', boxShadow: 'var(--shadow-sm)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', borderBottom: '1px solid var(--border-color)', paddingBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
+              <h3 style={{ margin: 0, color: 'var(--text-main)', fontSize: '1.25rem', fontWeight: 850, display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <i className="fa-solid fa-magnifying-glass-chart" style={{ color: 'var(--primary)' }}></i>
+                {reportSubTab === 'calidad' && 'Previsualización: Detalle de Visitas (Calidad)'}
+                {reportSubTab === 'actividades' && 'Previsualización: Resumen por Técnico'}
+                {reportSubTab === 'dia-siguiente' && 'Previsualización: Visitas del Día Siguiente'}
+                {reportSubTab === 'cuadro-mando' && 'Previsualización: Cuadro de Mando Diario'}
+              </h3>
+
+              {reportSubTab === 'calidad' && (
+                <div style={{ display: 'flex', gap: '6px', background: 'var(--profile-bg)', padding: '4px', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
+                  <button
+                    type="button"
+                    onClick={() => setViewModeHandler('table')}
+                    style={{ border: 'none', background: calidadViewMode === 'table' ? 'var(--primary)' : 'transparent', color: calidadViewMode === 'table' ? 'white' : 'var(--sidebar-text)', padding: '6px 14px', fontSize: '0.8rem', fontWeight: 800, borderRadius: '8px', cursor: 'pointer' }}
+                  >
+                    <i className="fa-solid fa-table"></i> Vista Tabla
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewModeHandler('cards')}
+                    style={{ border: 'none', background: calidadViewMode === 'cards' ? 'var(--primary)' : 'transparent', color: calidadViewMode === 'cards' ? 'white' : 'var(--sidebar-text)', padding: '6px 14px', fontSize: '0.8rem', fontWeight: 800, borderRadius: '8px', cursor: 'pointer' }}
+                  >
+                    <i className="fa-solid fa-table-cells-large"></i> Fichas de Auditoría
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {loading ? (
+              <div style={{ textAlign: 'center', padding: '60px 0', color: 'var(--sidebar-text)' }}>
+                <i className="fa-solid fa-spinner fa-spin" style={{ fontSize: '2.5rem', color: 'var(--primary)', marginBottom: '15px' }}></i>
+                <p style={{ margin: 0, fontWeight: 700 }}>Generando vista previa del reporte...</p>
+              </div>
+            ) : (
+              <>
+                {/* SUBTAB 1: CALIDAD */}
+                {reportSubTab === 'calidad' && (
+                  <>
+                    {calidadViewMode === 'table' ? (
+                      <div style={{ overflowX: 'auto', maxHeight: '550px', borderRadius: '14px', border: '1px solid var(--border-color)' }}>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.88rem' }}>
+                          <thead>
+                            <tr style={{ background: 'var(--profile-bg)', borderBottom: '1px solid var(--border-color)', color: 'var(--sidebar-text)', fontWeight: 800 }}>
+                              <th style={{ padding: '14px 16px', textAlign: 'center', width: '50px' }}>#</th>
+                              <th style={{ padding: '14px 16px' }}>Fecha Registro</th>
+                              <th style={{ padding: '14px 16px', textAlign: 'center' }}>Contrato</th>
+                              <th style={{ padding: '14px 16px' }}>Cliente</th>
+                              <th style={{ padding: '14px 16px' }}>Teléfonos</th>
+                              <th style={{ padding: '14px 16px' }}>Sector</th>
+                              <th style={{ padding: '14px 16px' }}>Servicio</th>
+                              <th style={{ padding: '14px 16px' }}>Solución Técnico</th>
+                              <th style={{ padding: '14px 16px' }}>Observación Técnico</th>
+                              <th style={{ padding: '14px 16px' }}>Técnico(s)</th>
+                              <th style={{ padding: '14px 16px' }}>Finalización</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {dataCalidad.length > 0 ? (
+                              dataCalidad.map((v, idx) => (
+                                <tr key={idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                                  <td style={{ padding: '14px 16px', textAlign: 'center', fontWeight: 800 }}>{idx + 1}</td>
+                                  <td style={{ padding: '14px 16px', color: 'var(--sidebar-text)', whiteSpace: 'nowrap' }}>{fmtDt(v.fecha_registro)}</td>
+                                  <td style={{ padding: '14px 16px', textAlign: 'center' }}>
+                                    <span style={{ background: 'rgba(2, 132, 199, 0.12)', color: '#0284c7', padding: '4px 8px', borderRadius: '6px', fontWeight: 800, fontSize: '0.78rem' }}>
+                                      {v.contrato || '-'}
+                                    </span>
+                                  </td>
+                                  <td style={{ padding: '14px 16px', fontWeight: 800, color: 'var(--text-main)' }}>{v.cliente}</td>
+                                  <td style={{ padding: '14px 16px', color: 'var(--sidebar-text)' }}>{v.telefonos || ''}</td>
+                                  <td style={{ padding: '14px 16px', fontWeight: 700 }}>{v.sector}</td>
+                                  <td style={{ padding: '14px 16px' }}>
+                                    <span style={{ background: '#e0f2fe', color: '#0369a1', fontSize: '0.75rem', fontWeight: 800, padding: '3px 8px', borderRadius: '6px' }}>
+                                      {v.servicio || ''}
+                                    </span>
+                                  </td>
+                                  <td style={{ padding: '14px 16px', color: '#16a34a', fontWeight: 600, maxWidth: '200px' }}>{v.solucion_tecnico || ''}</td>
+                                  <td style={{ padding: '14px 16px', color: 'var(--sidebar-text)', fontStyle: 'italic', maxWidth: '220px' }}>{v.observacion_tecnico || 'Sin observaciones.'}</td>
+                                  <td style={{ padding: '14px 16px', fontWeight: 700, color: '#4f46e5' }}>
+                                    {v.tecnico_principal}{v.tecnico_apoyo ? ` / ${v.tecnico_apoyo}` : ''}
+                                  </td>
+                                  <td style={{ padding: '14px 16px', fontWeight: 700, whiteSpace: 'nowrap' }}>{fmtDt(v.hora_fin_visita)}</td>
+                                </tr>
+                              ))
+                            ) : (
+                              <tr>
+                                <td colSpan="11" style={{ padding: '50px', textAlign: 'center', color: 'var(--sidebar-text)', fontWeight: 600 }}>
+                                  No hay visitas efectivas registradas en esta fecha.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      /* Cards View */
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '20px', maxHeight: '580px', overflowY: 'auto', paddingRight: '4px' }}>
+                        {dataCalidad.length > 0 ? (
+                          dataCalidad.map((v, idx) => {
+                            const solBadge = getSolucionBadge(v.solucion_tecnico);
+                            const extraPhotos = [v.foto_extra_1, v.foto_extra_2, v.foto_extra_3, v.foto_extra_4].filter(Boolean);
+
+                            return (
+                              <div key={idx} style={{ background: 'var(--profile-bg)', borderRadius: '16px', border: '1px solid var(--border-color)', borderLeft: `5px solid ${solBadge.borderCard}`, padding: '22px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>
+                                  <div>
+                                    <span style={{ fontSize: '0.8rem', color: 'var(--primary)', fontWeight: 800, textTransform: 'uppercase' }}>Contrato #{v.contrato || '-'}</span>
+                                    <h4 style={{ margin: '4px 0 0 0', fontSize: '1.2rem', color: 'var(--text-main)', fontWeight: 850 }}>{v.cliente}</h4>
+                                    <div style={{ fontSize: '0.85rem', color: 'var(--sidebar-text)', marginTop: '4px', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                                      <span>📞 {v.telefonos}</span>
+                                      <span>|</span>
+                                      <span>📍 Sector: {v.sector}</span>
+                                      <span>|</span>
+                                      <span>🆔 VT-{v.id_visita}</span>
+                                    </div>
+                                  </div>
+                                  <div style={{ textAlign: 'right' }}>
+                                    <span style={{ background: '#e0f2fe', color: '#0369a1', fontSize: '0.75rem', fontWeight: 800, padding: '4px 10px', borderRadius: '6px', textTransform: 'uppercase', display: 'inline-block', marginBottom: '4px' }}>{v.servicio}</span>
+                                    <div style={{ fontSize: '0.75rem', color: 'var(--sidebar-text)' }}>⏰ Cierre: {fmtDt(v.hora_fin_visita)}</div>
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: '20px' }}>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '0.85rem', borderRight: '1px solid var(--border-color)', paddingRight: '15px' }}>
+                                    <div><strong>👥 Técnico(s):</strong> <span style={{ color: '#4f46e5', fontWeight: 700 }}>{v.tecnico_principal}{v.tecnico_apoyo ? ` / ${v.tecnico_apoyo}` : ''}</span></div>
+                                    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                                      <strong>🛠️ Solución Aplicada:</strong>
+                                      <span style={{ color: solBadge.color, fontWeight: 700 }}>{v.solucion_tecnico}</span>
+                                      <span style={{ background: solBadge.bg, color: solBadge.color, border: `1px solid ${solBadge.border}`, fontSize: '0.72rem', fontWeight: 800, padding: '2px 8px', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                        <i className={`fa-solid ${solBadge.icon}`}></i> {solBadge.label}
+                                      </span>
+                                    </div>
+                                    <div><strong>📝 Observación Técnico:</strong> <span style={{ color: 'var(--sidebar-text)', fontStyle: 'italic' }}>{v.observacion_tecnico || 'Sin observaciones.'}</span></div>
+                                    <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '10px', marginTop: '6px', fontSize: '0.8rem' }}>
+                                      <div><strong>ONU Instalada:</strong> {v.modelo_onu || 'N/A'}</div>
+                                      <div><strong>Router Instalado:</strong> {v.modelo_router || 'N/A'}</div>
+                                      {v.coordenadas_tecnico && (
+                                        <div style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid var(--border-color)' }}>
+                                          <strong>📍 GPS Cierre:</strong> {v.coordenadas_tecnico}
+                                          <a href={`https://maps.google.com/?q=${v.coordenadas_tecnico}`} target="_blank" rel="noreferrer" style={{ marginLeft: '8px', color: '#0284c7', fontWeight: 800, textDecoration: 'none' }}>Ver Mapa</a>
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {/* Evidencias Visuales */}
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                    <strong style={{ fontSize: '0.75rem', color: 'var(--sidebar-text)', textTransform: 'uppercase' }}>Evidencias de Cierre</strong>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
+                                      <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '8px', textAlign: 'center' }}>
+                                        <div style={{ fontSize: '0.65rem', fontWeight: 800, color: 'var(--sidebar-text)', marginBottom: '4px' }}>Equipos:</div>
+                                        {v.foto_equipos ? (
+                                          <img src={`/static/uploads/${v.foto_equipos}`} alt="Equipos" style={{ maxHeight: '70px', maxWidth: '100%', borderRadius: '4px', cursor: 'pointer' }} onClick={() => setPreviewPhoto(`/static/uploads/${v.foto_equipos}`)} />
+                                        ) : <span style={{ fontSize: '0.75rem', color: 'var(--sidebar-text)' }}>Sin foto</span>}
+                                      </div>
+
+                                      <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '8px', textAlign: 'center' }}>
+                                        <div style={{ fontSize: '0.65rem', fontWeight: 800, color: 'var(--sidebar-text)', marginBottom: '4px' }}>Firma:</div>
+                                        {v.firma_cliente ? (
+                                          v.firma_cliente.includes('SIN_FIRMA') ? (
+                                            <span style={{ fontSize: '0.7rem', color: '#b45309', fontWeight: 700 }}>⚠️ Sin Firma</span>
+                                          ) : (
+                                            <img src={`/static/uploads/${v.firma_cliente}`} alt="Firma" style={{ maxHeight: '65px', maxWidth: '100%', borderRadius: '4px', cursor: 'pointer' }} onClick={() => setPreviewPhoto(`/static/uploads/${v.firma_cliente}`)} />
+                                          )
+                                        ) : <span style={{ fontSize: '0.75rem', color: 'var(--sidebar-text)' }}>Sin firma</span>}
+                                      </div>
+
+                                      <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '8px', textAlign: 'center' }}>
+                                        <div style={{ fontSize: '0.65rem', fontWeight: 800, color: 'var(--sidebar-text)', marginBottom: '4px' }}>
+                                          Extras ({extraPhotos.length}):
+                                        </div>
+                                        {extraPhotos.length > 0 ? (
+                                          <div style={{ display: 'flex', justifyContent: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                                            {extraPhotos.map((f, fIdx) => (
+                                              <img
+                                                key={fIdx}
+                                                src={`/static/uploads/${f}`}
+                                                alt={`Extra ${fIdx + 1}`}
+                                                style={{ maxHeight: '65px', maxWidth: extraPhotos.length > 1 ? '45%' : '100%', borderRadius: '4px', cursor: 'pointer', objectFit: 'cover' }}
+                                                onClick={() => setPreviewPhoto(`/static/uploads/${f}`)}
+                                              />
+                                            ))}
+                                          </div>
+                                        ) : <span style={{ fontSize: '0.75rem', color: 'var(--sidebar-text)' }}>0 fotos</span>}
+                                      </div>
+                                    </div>
+                                  </div>
                                 </div>
                               </div>
-                              <div style={{ textAlign: 'right' }}>
-                                <span style={{ background: '#e0f2fe', color: '#0369a1', fontSize: '0.75rem', fontWeight: 800, padding: '4px 10px', borderRadius: '6px', textTransform: 'uppercase', display: 'inline-block', marginBottom: '4px' }}>{v.servicio}</span>
-                                <div style={{ fontSize: '0.75rem', color: 'var(--sidebar-text)' }}>⏰ Cierre: {fmtDt(v.hora_fin_visita)}</div>
+                            );
+                          })
+                        ) : (
+                          <div style={{ textAlign: 'center', padding: '50px', color: 'var(--sidebar-text)', fontWeight: 600 }}>No hay visitas registradas para esta fecha.</div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {/* SUBTAB 2: ACTIVIDADES */}
+                {reportSubTab === 'actividades' && (() => {
+                  const totalActividades = dataActividades.reduce((acc, g) => acc + (Number(g.total) || 0), 0);
+                  return (
+                    <div
+                      ref={reportCaptureRef}
+                      data-report-capture="true"
+                      style={{ background: '#ffffff', color: '#0f172a', borderRadius: '16px', border: '1px solid #cbd5e1', padding: '18px', boxShadow: '0 2px 10px rgba(0,0,0,0.04)' }}
+                    >
+                      {/* Encabezado Ejecutivo para captura */}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '14px', paddingBottom: '12px', borderBottom: '2px solid #ea580c' }}>
+                        <div>
+                          <div style={{ fontSize: '1.05rem', fontWeight: 900, color: '#0f172a', letterSpacing: '-0.01em' }}>
+                            🛠️ RESUMEN DE ACTIVIDADES POR TÉCNICO
+                          </div>
+                          <div style={{ fontSize: '0.8rem', color: '#475569', fontWeight: 700, marginTop: '2px' }}>
+                            Fecha: <strong style={{ color: '#0f172a' }}>{fecha}</strong> · Área: <strong style={{ color: '#ea580c' }}>{tipoServicio === '1' ? 'Instalaciones' : 'Visitas de Soporte'}</strong>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                          <span style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '10px', padding: '6px 12px', fontSize: '0.78rem', fontWeight: 800, color: '#0f172a' }}>
+                            👷 Técnicos: <strong style={{ color: '#0f172a' }}>{dataActividades.length}</strong>
+                          </span>
+                          <span style={{ background: '#fff7ed', border: '1px solid #fdba74', borderRadius: '10px', padding: '6px 12px', fontSize: '0.78rem', fontWeight: 800, color: '#c2410c' }}>
+                            ✅ Total Realizadas: <strong style={{ fontSize: '0.92rem' }}>{totalActividades}</strong>
+                          </span>
+                        </div>
+                      </div>
+
+                      <div data-expand-on-capture="true" style={{ overflowX: 'auto', maxHeight: '600px', borderRadius: '12px', border: '1px solid #cbd5e1' }}>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.86rem', background: '#ffffff' }}>
+                          <thead>
+                            <tr style={{ background: '#1f497d', color: '#ffffff', fontWeight: 800 }}>
+                              <th style={{ padding: '11px 14px', borderRight: '1px solid rgba(255,255,255,0.2)' }}>Técnico de Campo</th>
+                              <th style={{ padding: '11px 14px', borderRight: '1px solid rgba(255,255,255,0.2)' }}>Actividad Realizada</th>
+                              <th style={{ padding: '11px 14px', textAlign: 'center', borderRight: '1px solid rgba(255,255,255,0.2)', width: '95px' }}>Cantidad</th>
+                              <th style={{ padding: '11px 14px', textAlign: 'center', width: '120px' }}>Total Técnico</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {dataActividades.length > 0 ? (
+                              dataActividades.map((group, idx) => (
+                                <React.Fragment key={idx}>
+                                  {group.actividades?.map((act, aIdx) => (
+                                    <tr key={aIdx} style={{ borderBottom: '1px solid #e2e8f0', background: idx % 2 === 0 ? '#ffffff' : '#f8fafc' }}>
+                                      {aIdx === 0 && (
+                                        <td rowSpan={group.actividades.length} style={{ padding: '11px 14px', fontWeight: 850, color: '#0f172a', borderRight: '1px solid #cbd5e1', verticalAlign: 'middle', background: idx % 2 === 0 ? '#f8fafc' : '#f1f5f9' }}>
+                                          🛠️ {group.tecnico}
+                                        </td>
+                                      )}
+                                      <td style={{ padding: '9px 14px', fontWeight: 600, color: '#1e293b', borderRight: '1px solid #e2e8f0' }}>{act.actividad || act.nombre}</td>
+                                      <td style={{ padding: '9px 14px', textAlign: 'center', fontWeight: 800, color: '#0f172a', borderRight: '1px solid #e2e8f0' }}>{act.cantidad}</td>
+                                      {aIdx === 0 && (
+                                        <td rowSpan={group.actividades.length} style={{ padding: '11px 14px', textAlign: 'center', fontWeight: 900, color: '#c2410c', background: '#fff7ed', fontSize: '1.1rem', verticalAlign: 'middle' }}>
+                                          {group.total}
+                                        </td>
+                                      )}
+                                    </tr>
+                                  ))}
+                                </React.Fragment>
+                              ))
+                            ) : (
+                              <tr>
+                                <td colSpan="4" style={{ padding: '40px', textAlign: 'center', color: '#64748b', fontWeight: 600 }}>
+                                  No hay actividades finalizadas en esta fecha.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                          {dataActividades.length > 0 && (
+                            <tfoot>
+                              <tr style={{ background: '#0f172a', color: '#ffffff', fontWeight: 900 }}>
+                                <td colSpan="2" style={{ padding: '10px 14px', textAlign: 'right', textTransform: 'uppercase', fontSize: '0.82rem' }}>
+                                  TOTAL GENERAL DEL DÍA
+                                </td>
+                                <td style={{ padding: '10px 14px', textAlign: 'center', fontSize: '0.95rem' }}>{totalActividades}</td>
+                                <td style={{ padding: '10px 14px', textAlign: 'center', background: '#ea580c', color: '#ffffff', fontSize: '1.05rem' }}>{totalActividades}</td>
+                              </tr>
+                            </tfoot>
+                          )}
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* SUBTAB 3: DÍA SIGUIENTE */}
+                {reportSubTab === 'dia-siguiente' && (() => {
+                  const generadasHoy = dataDiaSiguiente.filter(r => r.grupo === 'HOY').length;
+                  const reagendadasAnt = dataDiaSiguiente.length - generadasHoy;
+                  return (
+                    <div
+                      ref={reportCaptureRef}
+                      data-report-capture="true"
+                      style={{ background: '#ffffff', color: '#0f172a', borderRadius: '16px', border: '1px solid #cbd5e1', padding: '18px', boxShadow: '0 2px 10px rgba(0,0,0,0.04)' }}
+                    >
+                      {/* Encabezado Ejecutivo para captura */}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '14px', paddingBottom: '12px', borderBottom: '2px solid #0284c7' }}>
+                        <div>
+                          <div style={{ fontSize: '1.05rem', fontWeight: 900, color: '#0f172a', letterSpacing: '-0.01em' }}>
+                            📅 VISITAS GENERADAS PARA EL DÍA SIGUIENTE
+                          </div>
+                          <div style={{ fontSize: '0.8rem', color: '#475569', fontWeight: 700, marginTop: '2px' }}>
+                            Fecha de consulta: <strong style={{ color: '#0f172a' }}>{fecha}</strong>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                          <span style={{ background: '#f0fdf4', border: '1px solid #86efac', borderRadius: '10px', padding: '6px 12px', fontSize: '0.78rem', fontWeight: 800, color: '#15803d' }}>
+                            🆕 Generadas Hoy: <strong>{generadasHoy}</strong>
+                          </span>
+                          <span style={{ background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: '10px', padding: '6px 12px', fontSize: '0.78rem', fontWeight: 800, color: '#b45309' }}>
+                            🔄 Reagendadas / Ant.: <strong>{reagendadasAnt}</strong>
+                          </span>
+                          <span style={{ background: '#f0f9ff', border: '1px solid #7dd3fc', borderRadius: '10px', padding: '6px 12px', fontSize: '0.78rem', fontWeight: 800, color: '#0369a1' }}>
+                            📋 Total Mañana: <strong style={{ fontSize: '0.92rem' }}>{dataDiaSiguiente.length}</strong>
+                          </span>
+                        </div>
+                      </div>
+
+                      <div data-expand-on-capture="true" style={{ overflowX: 'auto', maxHeight: '600px', borderRadius: '12px', border: '1px solid #cbd5e1' }}>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.84rem', background: '#ffffff' }}>
+                          <thead>
+                            <tr style={{ background: '#1f497d', color: '#ffffff', fontWeight: 800 }}>
+                              <th style={{ padding: '11px 12px', textAlign: 'center', width: '44px' }}>#</th>
+                              <th style={{ padding: '11px 12px', whiteSpace: 'nowrap' }}>Fecha Registro</th>
+                              <th style={{ padding: '11px 12px' }}>Cliente</th>
+                              <th style={{ padding: '11px 12px' }}>Sector</th>
+                              <th style={{ padding: '11px 12px' }}>Problema</th>
+                              <th style={{ padding: '11px 12px', textAlign: 'center' }}>Grupo</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {dataDiaSiguiente.length > 0 ? (
+                              dataDiaSiguiente.map((r, idx) => (
+                                <tr key={idx} style={{ borderBottom: '1px solid #e2e8f0', background: idx % 2 === 0 ? '#ffffff' : '#f8fafc' }}>
+                                  <td style={{ padding: '9px 12px', textAlign: 'center', fontWeight: 800, color: '#0284c7' }}>{idx + 1}</td>
+                                  <td style={{ padding: '9px 12px', color: '#475569', whiteSpace: 'nowrap', fontSize: '0.78rem', fontWeight: 600 }}>{fmtDt(r.fecha_registro)}</td>
+                                  <td style={{ padding: '9px 12px', fontWeight: 800, color: '#0f172a' }}>{r.cliente}</td>
+                                  <td style={{ padding: '9px 12px', fontWeight: 700, color: '#334155' }}>{r.sector}</td>
+                                  <td style={{ padding: '9px 12px', color: '#b91c1c', fontWeight: 700 }}>{r.problema}</td>
+                                  <td style={{ padding: '9px 12px', textAlign: 'center', fontWeight: 800, whiteSpace: 'nowrap' }}>
+                                    <span style={{ background: r.grupo === 'HOY' ? '#dcfce7' : '#fef3c7', color: r.grupo === 'HOY' ? '#15803d' : '#b45309', padding: '4px 10px', borderRadius: '6px', fontSize: '0.72rem', border: r.grupo === 'HOY' ? '1px solid #86efac' : '1px solid #fcd34d' }}>
+                                      {r.grupo === 'HOY' ? 'GENERADAS HOY' : 'REAGENDADAS Y ANTERIORES'}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))
+                            ) : (
+                              <tr>
+                                <td colSpan="6" style={{ padding: '40px', textAlign: 'center', color: '#64748b', fontWeight: 600 }}>
+                                  No hay visitas programadas para el día siguiente.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* SUBTAB 4: CUADRO DE MANDO COMPLETO */}
+                {reportSubTab === 'cuadro-mando' && (
+                  <div>
+                    {dataCuadroMando ? (
+                      <div
+                        ref={reportCaptureRef}
+                        data-report-capture="true"
+                        style={{ background: '#ffffff', color: '#0f172a', borderRadius: '16px', border: '1px solid #cbd5e1', padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box', width: '100%', overflow: 'hidden' }}
+                      >
+                        {/* Encabezado Ejecutivo compacto con Fecha */}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #1f497d', paddingBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
+                          <div style={{ fontWeight: 900, fontSize: '1rem', color: '#1f497d', letterSpacing: '-0.01em' }}>
+                            📊 REPORTE GENERAL DE OPERACIONES & CALL CENTER — FUTURITY
+                          </div>
+                          <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a', background: '#f1f5f9', padding: '4px 12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
+                            📅 Fecha: {fecha}
+                          </div>
+                        </div>
+
+                        {/* Grid Rectangular Ejecutivo: Izquierda (Call Center + 2 Gráficas debajo) | Derecha (Visitas + Daños) */}
+                        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.06fr) minmax(0, 1fr)', gap: '14px', alignItems: 'start', width: '100%' }}>
+                          {/* COLUMNA IZQUIERDA: Tabla Call Center + Pasteles debajo */}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0 }}>
+                            <div style={{ border: '1px solid #94a3b8', borderRadius: '12px', overflow: 'hidden', background: '#ffffff' }}>
+                              <div style={{ background: '#1f497d', color: 'white', padding: '8px 10px', fontSize: '0.84rem', fontWeight: 900, textAlign: 'center', textTransform: 'uppercase' }}>
+                                ATENCIONES DIARIAS POR CALL CENTER
+                              </div>
+                              <div style={{ overflowX: 'auto' }}>
+                                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.76rem' }}>
+                                  <thead>
+                                    <tr style={{ borderBottom: '1px solid #cbd5e1' }}>
+                                      <th style={{ padding: '7px 8px', textAlign: 'left', background: '#8064a2', color: 'white', fontWeight: 800 }}>HORARIO</th>
+                                      <th style={{ padding: '7px 6px', textAlign: 'center', background: '#d9e1f2', color: '#000', fontWeight: 800 }}>HORARIO A<br /><span style={{ fontSize: '0.67rem', fontWeight: 600 }}>{horarioA}</span></th>
+                                      <th style={{ padding: '7px 6px', textAlign: 'center', background: '#e2efda', color: '#000', fontWeight: 800 }}>HORARIO B<br /><span style={{ fontSize: '0.67rem', fontWeight: 600 }}>{horarioB}</span></th>
+                                      <th style={{ padding: '7px 6px', textAlign: 'center', background: '#fce4d6', color: '#000', fontWeight: 800 }}>HORARIO C<br /><span style={{ fontSize: '0.67rem', fontWeight: 600 }}>{horarioC}</span></th>
+                                      <th style={{ padding: '7px 6px', textAlign: 'center', background: '#f2f2f2', color: '#000', fontWeight: 800 }}>TOTAL CC</th>
+                                    </tr>
+                                    <tr style={{ borderBottom: '1px solid #cbd5e1' }}>
+                                      <th style={{ padding: '7px 8px', textAlign: 'left', background: '#8064a2', color: 'white', fontWeight: 800 }}>AGENTE DE TURNO</th>
+                                      <th style={{ padding: '7px 6px', textAlign: 'center', background: '#d9e1f2', color: '#000', fontWeight: 800 }}>{agenteA || '-'}</th>
+                                      <th style={{ padding: '7px 6px', textAlign: 'center', background: '#e2efda', color: '#000', fontWeight: 800 }}>{agenteB || '-'}</th>
+                                      <th style={{ padding: '7px 6px', textAlign: 'center', background: '#fce4d6', color: '#000', fontWeight: 800 }}>{agenteC || '-'}</th>
+                                      <th style={{ padding: '7px 6px', textAlign: 'center', background: '#f2f2f2', color: '#1f497d', fontWeight: 900, fontSize: '1.02rem' }}>
+                                        {
+                                          (dataCuadroMando.atenciones?.visitas_coordinadas?.[0] || 0) + (dataCuadroMando.atenciones?.visitas_coordinadas?.[1] || 0) + (dataCuadroMando.atenciones?.visitas_coordinadas?.[2] || 0) +
+                                          (dataCuadroMando.atenciones?.solventado_llamada?.[0] || 0) + (dataCuadroMando.atenciones?.solventado_llamada?.[1] || 0) + (dataCuadroMando.atenciones?.solventado_llamada?.[2] || 0) +
+                                          (dataCuadroMando.atenciones?.solventado_mensajes?.[0] || 0) + (dataCuadroMando.atenciones?.solventado_mensajes?.[1] || 0) + (dataCuadroMando.atenciones?.solventado_mensajes?.[2] || 0) +
+                                          (dataCuadroMando.atenciones?.solventado_oficina?.[0] || 0) + (dataCuadroMando.atenciones?.solventado_oficina?.[1] || 0) + (dataCuadroMando.atenciones?.solventado_oficina?.[2] || 0) +
+                                          (soporteA + soporteB + soporteC) +
+                                          (dataCuadroMando.atenciones?.otros?.[0] || 0) + (dataCuadroMando.atenciones?.otros?.[1] || 0) + (dataCuadroMando.atenciones?.otros?.[2] || 0)
+                                        }
+                                      </th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {[
+                                      { label: "VISITAS COORDINADAS", key: 'visitas_coordinadas' },
+                                      { label: "SOLVENTADO POR LLAMADA", key: 'solventado_llamada' },
+                                      { label: "SOLVENTADO POR MENSAJES", key: 'solventado_mensajes' },
+                                      { label: "SOLVENTADO EN OFICINA", key: 'solventado_oficina' },
+                                      { label: "SOPORTE A TÉCNICOS VT / INST", manual: [soporteA, soporteB, soporteC] },
+                                      { label: "INFO / TRANSFERENCIAS - OTROS", key: 'otros' }
+                                    ].map((row, rIdx) => {
+                                      const vals = row.manual ? row.manual : (dataCuadroMando.atenciones?.[row.key] || [0, 0, 0]);
+                                      const totalRow = vals[0] + vals[1] + vals[2];
+                                      return (
+                                        <tr key={rIdx} style={{ borderBottom: '1px solid #cbd5e1' }}>
+                                          <td style={{ padding: '6px 8px', fontWeight: 800, background: '#8064a2', color: 'white', fontSize: '0.73rem' }}>{row.label}</td>
+                                          <td style={{ padding: '6px 6px', textAlign: 'center', background: '#d9e1f2', color: '#000', fontWeight: 700 }}>{vals[0]}</td>
+                                          <td style={{ padding: '6px 6px', textAlign: 'center', background: '#e2efda', color: '#000', fontWeight: 700 }}>{vals[1]}</td>
+                                          <td style={{ padding: '6px 6px', textAlign: 'center', background: '#fce4d6', color: '#000', fontWeight: 700 }}>{vals[2]}</td>
+                                          <td style={{ padding: '6px 6px', textAlign: 'center', background: '#f2f2f2', color: '#1f497d', fontWeight: 900 }}>{totalRow}</td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                  {(() => {
+                                    const at = dataCuadroMando.atenciones || {};
+                                    const totA = (at.visitas_coordinadas?.[0] || 0) + (at.solventado_llamada?.[0] || 0) + (at.solventado_mensajes?.[0] || 0) + (at.solventado_oficina?.[0] || 0) + (soporteA || 0) + (at.otros?.[0] || 0);
+                                    const totB = (at.visitas_coordinadas?.[1] || 0) + (at.solventado_llamada?.[1] || 0) + (at.solventado_mensajes?.[1] || 0) + (at.solventado_oficina?.[1] || 0) + (soporteB || 0) + (at.otros?.[1] || 0);
+                                    const totC = (at.visitas_coordinadas?.[2] || 0) + (at.solventado_llamada?.[2] || 0) + (at.solventado_mensajes?.[2] || 0) + (at.solventado_oficina?.[2] || 0) + (soporteC || 0) + (at.otros?.[2] || 0);
+                                    const totGeneral = totA + totB + totC;
+                                    return (
+                                      <tfoot>
+                                        <tr style={{ borderTop: '2px solid #334155', fontWeight: 900 }}>
+                                          <td style={{ padding: '8px 8px', textAlign: 'left', fontWeight: 900, background: '#0f172a', color: 'white', textTransform: 'uppercase', fontSize: '0.73rem' }}>TOTAL GESTIONES</td>
+                                          <td style={{ padding: '8px 6px', textAlign: 'center', background: '#d9e1f2', color: '#1f497d', fontWeight: 900, fontSize: '0.96rem' }}>{totA}</td>
+                                          <td style={{ padding: '8px 6px', textAlign: 'center', background: '#e2efda', color: '#1f497d', fontWeight: 900, fontSize: '0.96rem' }}>{totB}</td>
+                                          <td style={{ padding: '8px 6px', textAlign: 'center', background: '#fce4d6', color: '#1f497d', fontWeight: 900, fontSize: '0.96rem' }}>{totC}</td>
+                                          <td style={{ padding: '8px 6px', textAlign: 'center', background: '#1f497d', color: 'white', fontWeight: 900, fontSize: '1.05rem' }}>{totGeneral}</td>
+                                        </tr>
+                                      </tfoot>
+                                    );
+                                  })()}
+                                </table>
                               </div>
                             </div>
 
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: '20px' }}>
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '0.85rem', borderRight: '1px solid var(--border-color)', paddingRight: '15px' }}>
-                                <div><strong>👥 Técnico(s):</strong> <span style={{ color: '#4f46e5', fontWeight: 700 }}>{v.tecnico_principal}{v.tecnico_apoyo ? ` / ${v.tecnico_apoyo}` : ''}</span></div>
-                                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                                  <strong>🛠️ Solución Aplicada:</strong>
-                                  <span style={{ color: solBadge.color, fontWeight: 700 }}>{v.solucion_tecnico}</span>
-                                  <span style={{ background: solBadge.bg, color: solBadge.color, border: `1px solid ${solBadge.border}`, fontSize: '0.72rem', fontWeight: 800, padding: '2px 8px', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                    <i className={`fa-solid ${solBadge.icon}`}></i> {solBadge.label}
-                                  </span>
-                                </div>
-                                <div><strong>📝 Observación Técnico:</strong> <span style={{ color: 'var(--sidebar-text)', fontStyle: 'italic' }}>{v.observacion_tecnico || 'Sin observaciones.'}</span></div>
-                                <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '10px', marginTop: '6px', fontSize: '0.8rem' }}>
-                                  <div><strong>ONU Instalada:</strong> {v.modelo_onu || 'N/A'}</div>
-                                  <div><strong>Router Instalado:</strong> {v.modelo_router || 'N/A'}</div>
-                                  {v.coordenadas_tecnico && (
-                                    <div style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid var(--border-color)' }}>
-                                      <strong>📍 GPS Cierre:</strong> {v.coordenadas_tecnico}
-                                      <a href={`https://maps.google.com/?q=${v.coordenadas_tecnico}`} target="_blank" rel="noreferrer" style={{ marginLeft: '8px', color: '#0284c7', fontWeight: 800, textDecoration: 'none' }}>Ver Mapa</a>
-                                    </div>
-                                  )}
+                            {/* Gráficas Chart.js nítidas directamente debajo de Call Center */}
+                            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '12px', width: '100%' }}>
+                              <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '12px', padding: '10px', textAlign: 'center', minWidth: 0, overflow: 'hidden', boxSizing: 'border-box' }}>
+                                <h5 style={{ margin: '0 0 6px 0', color: '#0f172a', fontWeight: 900, fontSize: '0.8rem' }}>GESTIÓN POR AGENTE</h5>
+                                <div style={{ height: '270px', width: '100%', position: 'relative' }}>
+                                  <canvas ref={chartAgenteRef}></canvas>
                                 </div>
                               </div>
 
-                              {/* Evidencias Visuales */}
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                <strong style={{ fontSize: '0.75rem', color: 'var(--sidebar-text)', textTransform: 'uppercase' }}>Evidencias de Cierre</strong>
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
-                                  <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '8px', textAlign: 'center' }}>
-                                    <div style={{ fontSize: '0.65rem', fontWeight: 800, color: 'var(--sidebar-text)', marginBottom: '4px' }}>Equipos:</div>
-                                    {v.foto_equipos ? (
-                                      <img src={`/static/uploads/${v.foto_equipos}`} alt="Equipos" style={{ maxHeight: '70px', maxWidth: '100%', borderRadius: '4px', cursor: 'pointer' }} onClick={() => setPreviewPhoto(`/static/uploads/${v.foto_equipos}`)} />
-                                    ) : <span style={{ fontSize: '0.75rem', color: 'var(--sidebar-text)' }}>Sin foto</span>}
-                                  </div>
-
-                                  <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '8px', textAlign: 'center' }}>
-                                    <div style={{ fontSize: '0.65rem', fontWeight: 800, color: 'var(--sidebar-text)', marginBottom: '4px' }}>Firma:</div>
-                                    {v.firma_cliente ? (
-                                      v.firma_cliente.includes('SIN_FIRMA') ? (
-                                        <span style={{ fontSize: '0.7rem', color: '#b45309', fontWeight: 700 }}>⚠️ Sin Firma</span>
-                                      ) : (
-                                        <img src={`/static/uploads/${v.firma_cliente}`} alt="Firma" style={{ maxHeight: '65px', maxWidth: '100%', borderRadius: '4px', cursor: 'pointer' }} onClick={() => setPreviewPhoto(`/static/uploads/${v.firma_cliente}`)} />
-                                      )
-                                    ) : <span style={{ fontSize: '0.75rem', color: 'var(--sidebar-text)' }}>Sin firma</span>}
-                                  </div>
-
-                                  <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '8px', textAlign: 'center' }}>
-                                    <div style={{ fontSize: '0.65rem', fontWeight: 800, color: 'var(--sidebar-text)', marginBottom: '4px' }}>
-                                      Extras ({extraPhotos.length}):
-                                    </div>
-                                    {extraPhotos.length > 0 ? (
-                                      <div style={{ display: 'flex', justifyContent: 'center', gap: '4px', flexWrap: 'wrap' }}>
-                                        {extraPhotos.map((f, fIdx) => (
-                                          <img
-                                            key={fIdx}
-                                            src={`/static/uploads/${f}`}
-                                            alt={`Extra ${fIdx + 1}`}
-                                            style={{ maxHeight: '65px', maxWidth: extraPhotos.length > 1 ? '45%' : '100%', borderRadius: '4px', cursor: 'pointer', objectFit: 'cover' }}
-                                            onClick={() => setPreviewPhoto(`/static/uploads/${f}`)}
-                                          />
-                                        ))}
-                                      </div>
-                                    ) : <span style={{ fontSize: '0.75rem', color: 'var(--sidebar-text)' }}>0 fotos</span>}
-                                  </div>
+                              <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '12px', padding: '10px', textAlign: 'center', minWidth: 0, overflow: 'hidden', boxSizing: 'border-box' }}>
+                                <h5 style={{ margin: '0 0 6px 0', color: '#0f172a', fontWeight: 900, fontSize: '0.8rem' }}>TIPO DE ATENCIÓN</h5>
+                                <div style={{ height: '270px', width: '100%', position: 'relative' }}>
+                                  <canvas ref={chartTipoRef}></canvas>
                                 </div>
                               </div>
                             </div>
                           </div>
-                        );
-                      })
+
+                          {/* COLUMNA DERECHA: KPIs Visitas + Detalle de Soluciones y Problemas */}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0 }}>
+                            <div style={{ border: '1px solid #94a3b8', borderRadius: '12px', overflow: 'hidden', background: '#ffffff' }}>
+                              <div style={{ background: '#1f497d', color: 'white', padding: '8px 10px', fontWeight: 900, fontSize: '0.82rem', textAlign: 'center', textTransform: 'uppercase' }}>
+                                VISITAS TÉCNICAS POR TÉCNICO OPERADOR
+                              </div>
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', borderBottom: '1px solid #cbd5e1' }}>
+                                <div style={{ padding: '8px 6px', textAlign: 'center', borderRight: '1px solid #cbd5e1' }}>
+                                  <div style={{ fontSize: '0.64rem', fontWeight: 800, color: '#475569', minHeight: '26px', display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase' }}>Pendientes Anteriores</div>
+                                  <strong style={{ fontSize: '1.35rem', color: '#0f172a', display: 'block', marginTop: '2px' }}>{dataCuadroMando.kpis?.pendientes_anteriores || 0}</strong>
+                                </div>
+                                <div style={{ padding: '8px 6px', textAlign: 'center', borderRight: '1px solid #cbd5e1' }}>
+                                  <div style={{ fontSize: '0.64rem', fontWeight: 800, color: '#475569', minHeight: '26px', display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase' }}>Generadas Hoy</div>
+                                  <strong style={{ fontSize: '1.35rem', color: '#0284c7', display: 'block', marginTop: '2px' }}>{dataCuadroMando.kpis?.generadas_hoy || 0}</strong>
+                                </div>
+                                <div style={{ padding: '8px 6px', textAlign: 'center' }}>
+                                  <div style={{ fontSize: '0.64rem', fontWeight: 800, color: '#475569', minHeight: '26px', display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase' }}>Total Carga Visitas</div>
+                                  <strong style={{ fontSize: '1.35rem', color: '#1f497d', display: 'block', marginTop: '2px' }}>{dataCuadroMando.kpis?.total_carga || 0}</strong>
+                                </div>
+                              </div>
+
+                              <div style={{ background: '#1f497d', color: 'white', padding: '6px', fontWeight: 800, fontSize: '0.76rem', textAlign: 'center' }}>
+                                DETALLE DE VISITAS POR DAÑOS
+                              </div>
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
+                                <div style={{ padding: '10px 8px', textAlign: 'center', background: '#eff6ff', borderRight: '1px solid #cbd5e1' }}>
+                                  <div style={{ fontSize: '0.66rem', fontWeight: 800, color: '#1d4ed8', textTransform: 'uppercase' }}>Atendidas & Solucionadas</div>
+                                  <strong style={{ fontSize: '1.45rem', color: '#1e40af', display: 'block', marginTop: '2px' }}>{dataCuadroMando.kpis?.atendidas_hoy || 0}</strong>
+                                </div>
+                                <div style={{ padding: '10px 8px', textAlign: 'center', background: '#f0fdf4' }}>
+                                  <div style={{ fontSize: '0.66rem', fontWeight: 800, color: '#15803d', textTransform: 'uppercase' }}>Pendientes Mañana</div>
+                                  <strong style={{ fontSize: '1.45rem', color: '#166534', display: 'block', marginTop: '2px' }}>{dataCuadroMando.kpis?.pendientes_manana || 0}</strong>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Listas lado a lado de Soluciones de Hoy y Problemas de Mañana */}
+                            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.1fr) minmax(0, 1fr)', gap: '10px', alignItems: 'start', width: '100%' }}>
+                              <div style={{ border: '1px solid #94a3b8', borderRadius: '12px', overflow: 'hidden', background: '#ffffff', minWidth: 0 }}>
+                                <div style={{ background: '#ddebf7', color: '#1e3a8a', padding: '7px 8px', fontWeight: 800, fontSize: '0.72rem', textAlign: 'center' }}>
+                                  PROBLEMA / SOLUCIÓN HOY
+                                </div>
+                                <div data-expand-on-capture="true" style={{ maxHeight: '420px', overflowY: 'auto' }}>
+                                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.69rem', tableLayout: 'fixed' }}>
+                                    <tbody>
+                                      {Object.entries(dataCuadroMando.soluciones || {}).map(([name, val], idx) => (
+                                        <tr key={idx} style={{ borderBottom: '1px solid #e2e8f0', background: idx % 2 === 0 ? '#ffffff' : '#f8fafc' }}>
+                                          <td style={{ padding: '4px 7px', color: '#0f172a', width: '82%', lineHeight: 1.25, wordBreak: 'break-word' }}>{name}</td>
+                                          <td style={{ padding: '4px 4px', fontWeight: 800, textAlign: 'center', color: val > 0 ? '#1e3a8a' : '#94a3b8', width: '18%' }}>{val}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+
+                              <div style={{ border: '1px solid #94a3b8', borderRadius: '12px', overflow: 'hidden', background: '#ffffff', minWidth: 0 }}>
+                                <div style={{ background: '#e2efda', color: '#14532d', padding: '7px 8px', fontWeight: 800, fontSize: '0.72rem', textAlign: 'center' }}>
+                                  PROBLEMAS MAÑANA
+                                </div>
+                                <div data-expand-on-capture="true" style={{ maxHeight: '420px', overflowY: 'auto' }}>
+                                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.69rem', tableLayout: 'fixed' }}>
+                                    <tbody>
+                                      {Object.entries(dataCuadroMando.problemas || {}).map(([name, val], idx) => (
+                                        <tr key={idx} style={{ borderBottom: '1px solid #e2e8f0', background: idx % 2 === 0 ? '#ffffff' : '#f8fafc' }}>
+                                          <td style={{ padding: '4px 7px', color: '#0f172a', width: '82%', lineHeight: 1.25, wordBreak: 'break-word' }}>{name}</td>
+                                          <td style={{ padding: '4px 4px', fontWeight: 800, textAlign: 'center', color: val > 0 ? '#14532d' : '#94a3b8', width: '18%' }}>{val}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     ) : (
-                      <div style={{ textAlign: 'center', padding: '50px', color: 'var(--sidebar-text)', fontWeight: 600 }}>No hay visitas registradas para esta fecha.</div>
+                      <div style={{ textAlign: 'center', padding: '40px', color: 'var(--sidebar-text)', fontWeight: 600 }}>Cargando Cuadro de Mando...</div>
                     )}
                   </div>
                 )}
               </>
             )}
-
-            {/* SUBTAB 2: ACTIVIDADES */}
-            {reportSubTab === 'actividades' && (
-              <div style={{ overflowX: 'auto', maxHeight: '550px', borderRadius: '14px', border: '1px solid var(--border-color)' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.88rem' }}>
-                  <thead>
-                    <tr style={{ background: 'rgba(245, 158, 11, 0.12)', borderBottom: '1px solid var(--border-color)', color: '#ea580c', fontWeight: 800 }}>
-                      <th style={{ padding: '14px 16px' }}>Técnico de Campo</th>
-                      <th style={{ padding: '14px 16px' }}>Actividad Realizada</th>
-                      <th style={{ padding: '14px 16px', textAlign: 'center' }}>Cantidad</th>
-                      <th style={{ padding: '14px 16px', textAlign: 'center' }}>Total Técnico</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {dataActividades.length > 0 ? (
-                      dataActividades.map((group, idx) => (
-                        <React.Fragment key={idx}>
-                          {group.actividades?.map((act, aIdx) => (
-                            <tr key={aIdx} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                              {aIdx === 0 && (
-                                <td rowSpan={group.actividades.length} style={{ padding: '14px 16px', fontWeight: 850, color: 'var(--text-main)', borderRight: '1px solid var(--border-color)', verticalAlign: 'middle', background: 'var(--profile-bg)' }}>
-                                  🛠️ {group.tecnico}
-                                </td>
-                              )}
-                              <td style={{ padding: '14px 16px', fontWeight: 600 }}>{act.actividad || act.nombre}</td>
-                              <td style={{ padding: '14px 16px', textAlign: 'center', fontWeight: 700 }}>{act.cantidad}</td>
-                              {aIdx === 0 && (
-                                <td rowSpan={group.actividades.length} style={{ padding: '14px 16px', textAlign: 'center', fontWeight: 900, color: '#ea580c', fontSize: '1.1rem', borderLeft: '1px solid var(--border-color)', verticalAlign: 'middle' }}>
-                                  {group.total}
-                                </td>
-                              )}
-                            </tr>
-                          ))}
-                        </React.Fragment>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan="4" style={{ padding: '50px', textAlign: 'center', color: 'var(--sidebar-text)', fontWeight: 600 }}>
-                          No hay actividades finalizadas en esta fecha.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {/* SUBTAB 3: DÍA SIGUIENTE */}
-            {reportSubTab === 'dia-siguiente' && (
-              <div style={{ overflowX: 'auto', maxHeight: '550px', borderRadius: '14px', border: '1px solid var(--border-color)' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.88rem' }}>
-                  <thead>
-                    <tr style={{ background: 'rgba(2, 132, 199, 0.12)', borderBottom: '1px solid var(--border-color)', color: '#0284c7', fontWeight: 800 }}>
-                      <th style={{ padding: '14px 16px', textAlign: 'center', width: '50px' }}>#</th>
-                      <th style={{ padding: '14px 16px' }}>Fecha Registro / Estado</th>
-                      <th style={{ padding: '14px 16px' }}>Cliente</th>
-                      <th style={{ padding: '14px 16px' }}>Sector</th>
-                      <th style={{ padding: '14px 16px' }}>Problema</th>
-                      <th style={{ padding: '14px 16px' }}>Grupo de Coordinación</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {dataDiaSiguiente.length > 0 ? (
-                      dataDiaSiguiente.map((r, idx) => (
-                        <tr key={idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                          <td style={{ padding: '14px 16px', textAlign: 'center', fontWeight: 800, color: '#0284c7' }}>{idx + 1}</td>
-                          <td style={{ padding: '14px 16px', color: 'var(--sidebar-text)', whiteSpace: 'nowrap' }}>{fmtDt(r.fecha_registro)}</td>
-                          <td style={{ padding: '14px 16px', fontWeight: 800, color: 'var(--text-main)' }}>{r.cliente}</td>
-                          <td style={{ padding: '14px 16px', fontWeight: 700 }}>{r.sector}</td>
-                          <td style={{ padding: '14px 16px', color: '#ef4444', fontWeight: 600 }}>{r.problema}</td>
-                          <td style={{ padding: '14px 16px', fontWeight: 700 }}>
-                            <span style={{ background: r.grupo === 'HOY' ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)', color: r.grupo === 'HOY' ? '#059669' : '#d97706', padding: '4px 10px', borderRadius: '6px', fontSize: '0.78rem' }}>
-                              {r.grupo === 'HOY' ? 'GENERADAS HOY' : 'REAGENDADAS Y ANTERIORES'}
-                            </span>
-                          </td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan="6" style={{ padding: '50px', textAlign: 'center', color: 'var(--sidebar-text)', fontWeight: 600 }}>
-                          No hay visitas programadas para el día siguiente.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {/* SUBTAB 4: CUADRO DE MANDO COMPLETO */}
-            {reportSubTab === 'cuadro-mando' && (
-              <div>
-                {dataCuadroMando ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '25px' }}>
-                    
-                    {/* Grid: Call Center Table vs Field KPIs */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '1.25fr 1fr', gap: '20px', alignItems: 'start' }}>
-                      {/* Left: Call Center Table */}
-                      <div style={{ border: '1px solid var(--border-color)', borderRadius: '16px', overflow: 'hidden', background: 'var(--profile-bg)' }}>
-                        <div style={{ background: '#1f497d', color: 'white', padding: '12px', fontSize: '0.92rem', fontWeight: 900, textAlign: 'center', textTransform: 'uppercase' }}>
-                          ATENCIONES DIARIAS POR CALL CENTER
-                        </div>
-                        <div style={{ overflowX: 'auto' }}>
-                          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
-                            <thead>
-                              <tr style={{ background: 'var(--card-bg)', borderBottom: '1px solid var(--border-color)' }}>
-                                <th style={{ padding: '10px', textAlign: 'left', background: '#8064a2', color: 'white', fontWeight: 800 }}>HORARIO</th>
-                                <th style={{ padding: '10px', textAlign: 'center', background: '#d9e1f2', color: '#000', fontWeight: 800 }}>HORARIO A<br/><span style={{ fontSize: '0.72rem', fontWeight: 500 }}>{horarioA}</span></th>
-                                <th style={{ padding: '10px', textAlign: 'center', background: '#e2efda', color: '#000', fontWeight: 800 }}>HORARIO B<br/><span style={{ fontSize: '0.72rem', fontWeight: 500 }}>{horarioB}</span></th>
-                                <th style={{ padding: '10px', textAlign: 'center', background: '#fce4d6', color: '#000', fontWeight: 800 }}>HORARIO C<br/><span style={{ fontSize: '0.72rem', fontWeight: 500 }}>{horarioC}</span></th>
-                                <th style={{ padding: '10px', textAlign: 'center', background: '#f2f2f2', color: '#000', fontWeight: 800 }}>TOTAL CC</th>
-                              </tr>
-                              <tr style={{ borderBottom: '1px solid var(--border-color)' }}>
-                                <th style={{ padding: '10px', textAlign: 'left', background: '#8064a2', color: 'white', fontWeight: 800 }}>AGENTE DE TURNO</th>
-                                <th style={{ padding: '10px', textAlign: 'center', background: '#d9e1f2', color: '#000', fontWeight: 800 }}>{agenteA || '-'}</th>
-                                <th style={{ padding: '10px', textAlign: 'center', background: '#e2efda', color: '#000', fontWeight: 800 }}>{agenteB || '-'}</th>
-                                <th style={{ padding: '10px', textAlign: 'center', background: '#fce4d6', color: '#000', fontWeight: 800 }}>{agenteC || '-'}</th>
-                                <th style={{ padding: '10px', textAlign: 'center', background: '#f2f2f2', color: '#1f497d', fontWeight: 900, fontSize: '1.1rem' }}>
-                                  {
-                                    (dataCuadroMando.atenciones?.visitas_coordinadas?.[0] || 0) + (dataCuadroMando.atenciones?.visitas_coordinadas?.[1] || 0) + (dataCuadroMando.atenciones?.visitas_coordinadas?.[2] || 0) +
-                                    (dataCuadroMando.atenciones?.solventado_llamada?.[0] || 0) + (dataCuadroMando.atenciones?.solventado_llamada?.[1] || 0) + (dataCuadroMando.atenciones?.solventado_llamada?.[2] || 0) +
-                                    (dataCuadroMando.atenciones?.solventado_mensajes?.[0] || 0) + (dataCuadroMando.atenciones?.solventado_mensajes?.[1] || 0) + (dataCuadroMando.atenciones?.solventado_mensajes?.[2] || 0) +
-                                    (dataCuadroMando.atenciones?.solventado_oficina?.[0] || 0) + (dataCuadroMando.atenciones?.solventado_oficina?.[1] || 0) + (dataCuadroMando.atenciones?.solventado_oficina?.[2] || 0) +
-                                    (soporteA + soporteB + soporteC) +
-                                    (dataCuadroMando.atenciones?.otros?.[0] || 0) + (dataCuadroMando.atenciones?.otros?.[1] || 0) + (dataCuadroMando.atenciones?.otros?.[2] || 0)
-                                  }
-                                </th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {[
-                                { label: "VISITAS COORDINADAS", key: 'visitas_coordinadas' },
-                                { label: "SOLVENTADO POR LLAMADA", key: 'solventado_llamada' },
-                                { label: "SOLVENTADO POR MENSAJES", key: 'solventado_mensajes' },
-                                { label: "SOLVENTADO EN OFICINA", key: 'solventado_oficina' },
-                                { label: "SOPORTE A TÉCNICOS VT / INST", manual: [soporteA, soporteB, soporteC] },
-                                { label: "INFO / TRANSFERENCIAS - OTROS", key: 'otros' }
-                              ].map((row, rIdx) => {
-                                const vals = row.manual ? row.manual : (dataCuadroMando.atenciones?.[row.key] || [0, 0, 0]);
-                                const totalRow = vals[0] + vals[1] + vals[2];
-                                return (
-                                  <tr key={rIdx} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                                    <td style={{ padding: '8px 12px', fontWeight: 800, background: '#8064a2', color: 'white' }}>{row.label}</td>
-                                    <td style={{ padding: '8px 12px', textAlign: 'center', background: '#d9e1f2', color: '#000', fontWeight: 700 }}>{vals[0]}</td>
-                                    <td style={{ padding: '8px 12px', textAlign: 'center', background: '#e2efda', color: '#000', fontWeight: 700 }}>{vals[1]}</td>
-                                    <td style={{ padding: '8px 12px', textAlign: 'center', background: '#fce4d6', color: '#000', fontWeight: 700 }}>{vals[2]}</td>
-                                    <td style={{ padding: '8px 12px', textAlign: 'center', background: '#f2f2f2', color: '#1f497d', fontWeight: 900 }}>{totalRow}</td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                            {(() => {
-                              const at = dataCuadroMando.atenciones || {};
-                              const totA = (at.visitas_coordinadas?.[0] || 0) + (at.solventado_llamada?.[0] || 0) + (at.solventado_mensajes?.[0] || 0) + (at.solventado_oficina?.[0] || 0) + (soporteA || 0) + (at.otros?.[0] || 0);
-                              const totB = (at.visitas_coordinadas?.[1] || 0) + (at.solventado_llamada?.[1] || 0) + (at.solventado_mensajes?.[1] || 0) + (at.solventado_oficina?.[1] || 0) + (soporteB || 0) + (at.otros?.[1] || 0);
-                              const totC = (at.visitas_coordinadas?.[2] || 0) + (at.solventado_llamada?.[2] || 0) + (at.solventado_mensajes?.[2] || 0) + (at.solventado_oficina?.[2] || 0) + (soporteC || 0) + (at.otros?.[2] || 0);
-                              const totGeneral = totA + totB + totC;
-                              return (
-                                <tfoot>
-                                  <tr style={{ borderTop: '2px solid var(--border-color)', fontWeight: 900 }}>
-                                    <td style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 900, background: '#1f497d', color: 'white', textTransform: 'uppercase', fontSize: '0.8rem' }}>TOTAL DE GESTIONES POR ASESOR</td>
-                                    <td style={{ padding: '10px 12px', textAlign: 'center', background: '#d9e1f2', color: '#1f497d', fontWeight: 900, fontSize: '1.05rem' }}>{totA}</td>
-                                    <td style={{ padding: '10px 12px', textAlign: 'center', background: '#e2efda', color: '#1f497d', fontWeight: 900, fontSize: '1.05rem' }}>{totB}</td>
-                                    <td style={{ padding: '10px 12px', textAlign: 'center', background: '#fce4d6', color: '#1f497d', fontWeight: 900, fontSize: '1.05rem' }}>{totC}</td>
-                                    <td style={{ padding: '10px 12px', textAlign: 'center', background: '#1f497d', color: 'white', fontWeight: 900, fontSize: '1.15rem' }}>{totGeneral}</td>
-                                  </tr>
-                                </tfoot>
-                              );
-                            })()}
-                          </table>
-                        </div>
-                      </div>
-
-                      {/* Right: Field Operative KPIs */}
-                      <div style={{ border: '1px solid var(--border-color)', borderRadius: '16px', overflow: 'hidden', background: 'var(--profile-bg)' }}>
-                        <div style={{ background: '#1f497d', color: 'white', padding: '12px', fontWeight: 900, fontSize: '0.88rem', textAlign: 'center', textTransform: 'uppercase' }}>
-                          VISITAS TÉCNICAS POR TÉCNICO OPERADOR
-                        </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', borderBottom: '1px solid var(--border-color)' }}>
-                          <div style={{ padding: '12px', textAlign: 'center', borderRight: '1px solid var(--border-color)' }}>
-                            <div style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--sidebar-text)', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase' }}>Pendientes Anteriores</div>
-                            <strong style={{ fontSize: '1.5rem', color: 'var(--text-main)', display: 'block', marginTop: '4px' }}>{dataCuadroMando.kpis?.pendientes_anteriores || 0}</strong>
-                          </div>
-                          <div style={{ padding: '12px', textAlign: 'center', borderRight: '1px solid var(--border-color)' }}>
-                            <div style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--sidebar-text)', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase' }}>Generadas Hoy</div>
-                            <strong style={{ fontSize: '1.5rem', color: '#0284c7', display: 'block', marginTop: '4px' }}>{dataCuadroMando.kpis?.generadas_hoy || 0}</strong>
-                          </div>
-                          <div style={{ padding: '12px', textAlign: 'center' }}>
-                            <div style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--sidebar-text)', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase' }}>Total Carga Visitas</div>
-                            <strong style={{ fontSize: '1.5rem', color: '#1f497d', display: 'block', marginTop: '4px' }}>{dataCuadroMando.kpis?.total_carga || 0}</strong>
-                          </div>
-                        </div>
-
-                        <div style={{ background: '#1f497d', color: 'white', padding: '8px', fontWeight: 800, fontSize: '0.8rem', textAlign: 'center' }}>
-                          DETALLE DE VISITAS POR DAÑOS
-                        </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
-                          <div style={{ padding: '14px', textAlign: 'center', background: 'rgba(59, 130, 246, 0.15)', borderRight: '1px solid var(--border-color)' }}>
-                            <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#3b82f6', textTransform: 'uppercase' }}>Atendidas & Solucionadas</div>
-                            <strong style={{ fontSize: '1.6rem', color: '#2563eb', display: 'block', marginTop: '4px' }}>{dataCuadroMando.kpis?.atendidas_hoy || 0}</strong>
-                          </div>
-                          <div style={{ padding: '14px', textAlign: 'center', background: 'rgba(16, 185, 129, 0.15)' }}>
-                            <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#10b981', textTransform: 'uppercase' }}>Pendientes Mañana</div>
-                            <strong style={{ fontSize: '1.6rem', color: '#059669', display: 'block', marginTop: '4px' }}>{dataCuadroMando.kpis?.pendientes_manana || 0}</strong>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Fila de Listas Detalladas de Soluciones y Problemas */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '1.25fr 1fr', gap: '20px' }}>
-                      <div style={{ border: '1px solid var(--border-color)', borderRadius: '16px', overflow: 'hidden', background: 'var(--profile-bg)' }}>
-                        <div style={{ background: '#ddebf7', color: '#1e3a8a', padding: '10px', fontWeight: 800, fontSize: '0.85rem', textAlign: 'center' }}>
-                          PROBLEMA / SOLUCIÓN DE VISITAS DE HOY
-                        </div>
-                        <div style={{ maxHeight: '350px', overflowY: 'auto' }}>
-                          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
-                            <tbody>
-                              {Object.entries(dataCuadroMando.soluciones || {}).map(([name, val], idx) => (
-                                <tr key={idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                                  <td style={{ padding: '8px 12px', color: 'var(--text-main)', width: '80%' }}>{name}</td>
-                                  <td style={{ padding: '8px 12px', fontWeight: 800, textAlign: 'center', color: '#1e3a8a', width: '20%' }}>{val}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-
-                      <div style={{ border: '1px solid var(--border-color)', borderRadius: '16px', overflow: 'hidden', background: 'var(--profile-bg)' }}>
-                        <div style={{ background: '#e2efda', color: '#14532d', padding: '10px', fontWeight: 800, fontSize: '0.85rem', textAlign: 'center' }}>
-                          PROBLEMAS DE VISITAS PARA MAÑANA
-                        </div>
-                        <div style={{ maxHeight: '350px', overflowY: 'auto' }}>
-                          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
-                            <tbody>
-                              {Object.entries(dataCuadroMando.problemas || {}).map(([name, val], idx) => (
-                                <tr key={idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                                  <td style={{ padding: '8px 12px', color: 'var(--text-main)', width: '80%' }}>{name}</td>
-                                  <td style={{ padding: '8px 12px', fontWeight: 800, textAlign: 'center', color: '#14532d', width: '20%' }}>{val}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Gráficos Interactivos Chart.js */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px' }}>
-                      <div style={{ background: 'var(--profile-bg)', border: '1px solid var(--border-color)', borderRadius: '16px', padding: '20px', textAlign: 'center' }}>
-                        <h5 style={{ margin: '0 0 15px 0', color: 'var(--text-main)', fontWeight: 800, fontSize: '0.9rem' }}>GESTIÓN POR AGENTE</h5>
-                        <div style={{ height: '250px', position: 'relative' }}>
-                          <canvas ref={chartAgenteRef}></canvas>
-                        </div>
-                      </div>
-
-                      <div style={{ background: 'var(--profile-bg)', border: '1px solid var(--border-color)', borderRadius: '16px', padding: '20px', textAlign: 'center' }}>
-                        <h5 style={{ margin: '0 0 15px 0', color: 'var(--text-main)', fontWeight: 800, fontSize: '0.9rem' }}>TIPO DE ATENCIÓN</h5>
-                        <div style={{ height: '250px', position: 'relative' }}>
-                          <canvas ref={chartTipoRef}></canvas>
-                        </div>
-                      </div>
-                    </div>
-
-                  </div>
-                ) : (
-                  <div style={{ textAlign: 'center', padding: '40px', color: 'var(--sidebar-text)', fontWeight: 600 }}>Cargando Cuadro de Mando...</div>
-                )}
-              </div>
-            )}
-          </>
-        )}
-      </div>
-      </>
+          </div>
+        </>
       )}
 
       {/* Photo Modal Zoom */}

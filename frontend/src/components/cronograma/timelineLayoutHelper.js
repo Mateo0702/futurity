@@ -173,7 +173,7 @@ export function computeVisitTimes(v, startHour = 7, endHour = 21, options = {}) 
 
   const startOffset = Math.max(0, startMin - startHour * 60);
   const leftPct = Math.max(0, Math.min((startOffset / totalMinutes) * 100, 96));
-  const widthPct = Math.max(3.5, Math.min((durationMin / totalMinutes) * 100, 100 - leftPct));
+  const widthPct = Math.max(3.0, Math.min((durationMin / totalMinutes) * 100, 100 - leftPct));
 
   return {
     startMin,
@@ -253,16 +253,20 @@ export function computeTechLanes(visitas = [], startHour = 7, endHour = 21, cust
   list.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
 
   // 4. Algoritmo de empaquetado en sub-carriles (Greedy Interval Coloring)
-  // lanesEndMin guarda el minuto en que se desocupa cada sub-carril
+  // lanesEndMin guarda el minuto visual en que se desocupa cada sub-carril
+  // (incluye el ancho mínimo visual de ~3.0% + margen para evitar que tarjetas cortas queden debajo de la siguiente)
+  const totalGridMinutes = Math.max(60, (endHour - startHour) * 60);
+  const minVisualSpanMin = Math.ceil(totalGridMinutes * 0.032) + 2;
   const lanesEndMin = [];
 
   list.forEach(v => {
+    const visualEndMin = Math.max(v.endMin, v.startMin + minVisualSpanMin);
     let placed = false;
     for (let l = 0; l < lanesEndMin.length; l++) {
       // Si el carril se desocupa antes o justo cuando empieza la visita, lo reutilizamos
       if (lanesEndMin[l] <= v.startMin) {
         v.laneIndex = l;
-        lanesEndMin[l] = v.endMin;
+        lanesEndMin[l] = visualEndMin;
         placed = true;
         break;
       }
@@ -270,7 +274,7 @@ export function computeTechLanes(visitas = [], startHour = 7, endHour = 21, cust
     if (!placed) {
       // Necesita un nuevo sub-carril paralelo
       v.laneIndex = lanesEndMin.length;
-      lanesEndMin.push(v.endMin);
+      lanesEndMin.push(visualEndMin);
     }
   });
 

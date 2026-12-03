@@ -326,6 +326,11 @@ def buscar_cliente(contrato):
 
             cursor.close()
 
+def _is_coordinar_pref(pref):
+    raw = str(pref or '').strip().lower()
+    return (not raw) or any(k in raw for k in ('coordinar', 'flexible', 'cualquier', 'sin horario'))
+
+
 @visitas_bp.route('/api/visitas/reagendar/<int:id_visita>', methods=['POST'])
 def reagendar_visita(id_visita):
     usuario = obtener_usuario_visitas()
@@ -334,8 +339,13 @@ def reagendar_visita(id_visita):
     if usuario.get('user_role') not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
         return jsonify({"status": "error", "message": "No tienes permiso para reagendar visitas."}), 403
 
-    nueva_fecha = request.form.get('nueva_fecha', '').strip()
-    
+    payload = request.get_json(silent=True) or {}
+    def _get_param(key, default=''):
+        val = payload.get(key) if key in payload else request.form.get(key, default)
+        return str(val).strip() if val is not None else default
+
+    nueva_fecha = _get_param('nueva_fecha', '')
+
     # VALIDACIÓN: Formato de fecha y existencia real en el calendario
     try:
         from datetime import datetime
@@ -343,10 +353,14 @@ def reagendar_visita(id_visita):
     except (ValueError, TypeError):
         return jsonify({"status": "error", "message": f'La fecha de reagendamiento "{nueva_fecha}" no es válida.'}), 400
 
-    nueva_prioridad = request.form.get('nueva_prioridad') # Por si ahora urge más
-    observacion_adicional = request.form.get('observacion_reagendado', '').strip()
-    
+    nueva_prioridad = _get_param('nueva_prioridad', '') or None
+    observacion_adicional = _get_param('observacion_reagendado', '')
+    nueva_preferencia = _get_param('nueva_preferencia_horaria', '')
+    nuevo_tecnico = _get_param('nuevo_tecnico', '') or 'NO TECNICO'
+
     conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de BD"}), 500
     cursor = conexion.cursor(dictionary=True)
     try:
         # 1. Obtener la visita original con todos sus datos
@@ -354,45 +368,82 @@ def reagendar_visita(id_visita):
         original = cursor.fetchone()
         if not original:
             return jsonify({"status": "error", "message": "La visita a reagendar no fue encontrada."}), 404
-            
-        # 2. Actualizar la visita original (se queda en el día actual pero con estado REAGENDADA)
-        nota_reagenda = f" | REAGENDADO: {observacion_adicional}" if observacion_adicional else " | REAGENDADO"
+
+        # 2. Calcular horario y compromiso para la nueva visita
+        pref_final = nueva_preferencia if nueva_preferencia else (original.get('preferencia_horaria') or 'COORDINAR')
+        if _is_coordinar_pref(pref_final):
+            pref_final = 'COORDINAR'
+            v_ini_final, v_fin_final = 480, 1080
+            comprometido_final = None
+        else:
+            v_ini_final, v_fin_final = normalizar_horario_texto(pref_final)
+            comprometido_final = pref_final
+
+        # Si el técnico viene como vacío, usar NO TECNICO
+        if not nuevo_tecnico or nuevo_tecnico.upper() in ('SIN ASIGNAR', 'AUTO'):
+            nuevo_tecnico = 'NO TECNICO'
+
+        # 3. Actualizar la visita original (se queda en el día actual pero con estado REAGENDADA)
+        nota_reagenda = f" | REAGENDADO al {nueva_fecha} ({pref_final}): {observacion_adicional}" if observacion_adicional else f" | REAGENDADO al {nueva_fecha} ({pref_final})"
         obs_call_original = (original['observacion_callcenter'] or "") + nota_reagenda
         token_heredado = original.get('token_rastreo') or secrets.token_hex(16)
-        
+        hist_original = _append_historial_movimiento(
+            original.get('historial_movimientos'),
+            usuario,
+            f"Reagendada al {nueva_fecha} ({pref_final}, {nuevo_tecnico})" + (f" · Motivo: {observacion_adicional}" if observacion_adicional else "")
+        )
+
         cursor.execute("""
-            UPDATE visitas_tecnicas 
+            UPDATE visitas_tecnicas
             SET estado = 'REAGENDADA',
                 observacion_callcenter = %s,
                 tecnico_principal = 'NO TECNICO',
                 tecnico_apoyo = NULL,
-                token_rastreo = NULL
+                token_rastreo = NULL,
+                historial_movimientos = %s
             WHERE id_visita = %s
-        """, (obs_call_original, id_visita))
-        
-        # 3. Crear (clonar) una nueva visita para la nueva fecha en estado PENDIENTE y con 'NO TECNICO'
+        """, (obs_call_original, hist_original, id_visita))
+
+        # 4. Crear nueva visita para la fecha elegida (manteniendo traza limpia de historial)
         prioridad_final = nueva_prioridad if nueva_prioridad else original['prioridad']
-        
+        hist_nueva = _append_historial_movimiento(
+            '',
+            usuario,
+            f"Reagendada desde #{id_visita} ({original.get('fecha_programada')} {original.get('preferencia_horaria') or 'Sin horario'}) → {nueva_fecha} ({pref_final}, {nuevo_tecnico})"
+        )
+
         cursor.execute("""
             INSERT INTO visitas_tecnicas (
                 creado_por, tecnico_principal, tecnico_apoyo, fecha_programada, preferencia_horaria, horario_comprometido,
-                empresa, contrato, cliente, telefonos, sector, direccion, 
-                servicio, velocidad_mbps, problema, observacion_callcenter, informacion_tecnico, 
+                empresa, contrato, cliente, telefonos, sector, direccion,
+                servicio, velocidad_mbps, problema, observacion_callcenter, informacion_tecnico,
                 ventana_inicio_min, ventana_fin_min, estado, prioridad,
                 es_instalacion, producto, tipo_instalacion, vendedor, recibido_coordinacion,
-                latitud, longitud, token_rastreo
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDIENTE', %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                latitud, longitud, token_rastreo, historial_movimientos
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'PENDIENTE', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (
-            original['creado_por'], 'NO TECNICO', None, nueva_fecha, original['preferencia_horaria'], original['preferencia_horaria'],
+            original['creado_por'], nuevo_tecnico, None, nueva_fecha, pref_final, comprometido_final,
             original['empresa'], original['contrato'], original['cliente'], original['telefonos'], original['sector'], original['direccion'],
             original['servicio'], original['velocidad_mbps'], original['problema'], obs_call_original, original['informacion_tecnico'],
-            original['ventana_inicio_min'], original['ventana_fin_min'], prioridad_final,
+            v_ini_final, v_fin_final, prioridad_final,
             original['es_instalacion'], original['producto'], original['tipo_instalacion'], original['vendedor'], original['recibido_coordinacion'],
-            original['latitud'], original['longitud'], token_heredado
+            original['latitud'], original['longitud'], token_heredado, hist_nueva
         ))
-        
+        id_visita_nueva = cursor.lastrowid
+
         conexion.commit()
-        return jsonify({"status": "success", "message": "Visita reagendada con éxito."})
+        return jsonify({
+            "status": "success",
+            "message": "Visita reagendada con éxito.",
+            "visita_nueva": {
+                "id_visita": id_visita_nueva,
+                "fecha_programada": nueva_fecha,
+                "preferencia_horaria": pref_final,
+                "tecnico_principal": nuevo_tecnico,
+                "prioridad": prioridad_final,
+                "token_rastreo": token_heredado
+            }
+        })
     except Exception as e:
         conexion.rollback()
         print(f"Error al reagendar: {e}")
@@ -1008,6 +1059,225 @@ def extender_horario_visita(id_visita):
         })
     except Exception as e:
         conexion.rollback()
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
+def _merge_busy_intervals(intervals):
+    if not intervals:
+        return []
+    ordered = sorted((int(s), int(e)) for s, e in intervals if int(e) > int(s))
+    merged = [list(ordered[0])]
+    for s, e in ordered[1:]:
+        if s <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e])
+    return [(s, e) for s, e in merged]
+
+
+def _compute_free_gaps(work_start, work_end, busy_intervals, min_dur):
+    merged = _merge_busy_intervals(busy_intervals)
+    gaps = []
+    cursor_min = work_start
+    for b_start, b_end in merged:
+        if b_end <= work_start:
+            continue
+        if b_start >= work_end:
+            break
+        if b_start > cursor_min:
+            gap_end = min(b_start, work_end)
+            if gap_end - cursor_min >= min_dur:
+                gaps.append((cursor_min, gap_end))
+        cursor_min = max(cursor_min, b_end)
+    if work_end - cursor_min >= min_dur:
+        gaps.append((cursor_min, work_end))
+    return gaps
+
+
+def _build_discrete_slots(gaps, duracion_min, step=30):
+    slots = []
+    for g_start, g_end in gaps:
+        # Alinear primer inicio al siguiente múltiplo de 30 min dentro del hueco
+        start = ((g_start + step - 1) // step) * step if g_start % step != 0 else g_start
+        while start + duracion_min <= g_end:
+            end = start + duracion_min
+            slots.append({
+                "inicio_min": start,
+                "fin_min": end,
+                "rango": f"{_fmt_min_hhmm(start)} - {_fmt_min_hhmm(end)}"
+            })
+            start += step
+    return slots
+
+
+def _tech_matches_area(tec_area, area_norm):
+    if area_norm in ('TODAS', 'TODOS', 'ALL'):
+        return True
+    t_area = str(tec_area or '').strip().upper()
+    if area_norm == 'INSTALACIONES':
+        return t_area in ('INSTALACIONES', 'MIXTO', '')
+    return t_area in ('SOPORTE', 'MIXTO', '')
+
+
+@visitas_bp.route('/api/visitas/disponibilidad', methods=['GET'])
+def disponibilidad_fecha():
+    """Calcula huecos libres por técnico y franjas disponibles para una fecha y duración dadas."""
+    usuario = obtener_usuario_visitas()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+
+    from datetime import datetime, timedelta
+    raw_fecha = (request.args.get('fecha') or '').strip()
+    if not raw_fecha:
+        raw_fecha = (date.today() + timedelta(days=1)).isoformat()
+    try:
+        datetime.strptime(raw_fecha, '%Y-%m-%d')
+    except (ValueError, TypeError):
+        return jsonify({"status": "error", "message": f'Fecha inválida: "{raw_fecha}"'}), 400
+
+    area_norm = (request.args.get('area') or 'SOPORTE').strip().upper()
+    try:
+        duracion_min = max(30, min(int(float(request.args.get('duracion') or 60)), 240))
+    except (ValueError, TypeError):
+        duracion_min = 60
+
+    conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de BD"}), 500
+    cursor = conexion.cursor(dictionary=True)
+    try:
+        _asegurar_tabla_almuerzos(cursor)
+
+        cursor.execute("""
+            SELECT id_tecnico, nombre, turno, area_trabajo, COALESCE(NULLIF(placa_asignada_hoy, ''), placa_vehiculo, 'S/P') AS placa
+            FROM tecnicos
+            WHERE activo = 1 AND nombre NOT IN ('NO TECNICO', 'TECNOLOGIA')
+            ORDER BY nombre ASC
+        """)
+        all_tecs = cursor.fetchall()
+        tecs = [t for t in all_tecs if _tech_matches_area(t.get('area_trabajo'), area_norm)]
+
+        cursor.execute("""
+            SELECT id_visita, contrato, cliente, tecnico_principal, tecnico_apoyo, hora_inicio_apoyo,
+                   preferencia_horaria, ventana_inicio_min, ventana_fin_min, estado
+            FROM visitas_tecnicas
+            WHERE fecha_programada = %s
+              AND estado NOT IN ('CANCELADA', 'REAGENDADA', 'SOLVENTADA_REMOTA')
+        """, (raw_fecha,))
+        visitas_dia = cursor.fetchall()
+
+        cursor.execute("""
+            SELECT tecnico, inicio_min, fin_min, oculto
+            FROM cronograma_almuerzos
+            WHERE fecha = %s
+        """, (raw_fecha,))
+        lunches_map = {r['tecnico']: r for r in cursor.fetchall()}
+
+        import re
+        disponibilidad_tecnicos = []
+        slots_index = {}  # rango -> {"inicio_min", "fin_min", "rango", "tecnicos": [...]}
+
+        for t in tecs:
+            nombre = (t.get('nombre') or '').strip()
+            turno_up = str(t.get('turno') or 'COMPLETO').strip().upper()
+            if turno_up in ('MAÑANA', 'MANANA'):
+                work_start, work_end = 8 * 60, 13 * 60 + 30
+            elif turno_up == 'TARDE':
+                work_start, work_end = 13 * 60 + 30, 19 * 60
+            else:
+                work_start, work_end = 8 * 60 + 30, 18 * 60 + 30
+
+            busy_visits = []
+            visitas_asignadas = 0
+            for v in visitas_dia:
+                tp = (v.get('tecnico_principal') or '').strip()
+                ta = (v.get('tecnico_apoyo') or '').strip()
+                if tp != nombre and ta != nombre:
+                    continue
+                visitas_asignadas += 1
+                if _is_coordinar_pref(v.get('preferencia_horaria')):
+                    continue
+                vs, ve = _parsear_rango_min_visita(v)
+                if ta == nombre and tp != nombre and v.get('hora_inicio_apoyo'):
+                    m_ap = re.search(r'(\d{1,2}):(\d{2})', str(v['hora_inicio_apoyo']))
+                    if m_ap:
+                        vs = max(vs, int(m_ap.group(1)) * 60 + int(m_ap.group(2)))
+                if ve > vs:
+                    busy_visits.append((vs, ve))
+
+            # Bloque de almuerzo
+            busy_all = list(busy_visits)
+            lunch_row = lunches_map.get(nombre)
+            if lunch_row:
+                if not lunch_row.get('oculto'):
+                    busy_all.append((int(lunch_row['inicio_min']), int(lunch_row['fin_min'])))
+            elif turno_up not in ('MAÑANA', 'MANANA', 'TARDE'):
+                morning_ends = [ve for vs, ve in busy_visits if vs < 14 * 60]
+                if morning_ends:
+                    l_start = max(12 * 60 + 30, max(morning_ends))
+                else:
+                    l_start = 12 * 60 + 30
+                busy_all.append((l_start, l_start + 60))
+
+            gaps = _compute_free_gaps(work_start, work_end, busy_all, duracion_min)
+            slots = _build_discrete_slots(gaps, duracion_min, step=30)
+
+            huecos_fmt = [
+                {
+                    "inicio_min": gs,
+                    "fin_min": ge,
+                    "duracion_min": ge - gs,
+                    "label": f"{_fmt_min_hhmm(gs)} - {_fmt_min_hhmm(ge)}"
+                }
+                for gs, ge in gaps
+            ]
+
+            tec_info = {
+                "id_tecnico": t['id_tecnico'],
+                "nombre": nombre,
+                "turno": turno_up,
+                "area_trabajo": t.get('area_trabajo') or 'SOPORTE',
+                "placa": t.get('placa') or 'S/P',
+                "visitas_asignadas": visitas_asignadas,
+                "huecos": huecos_fmt,
+                "slots": slots
+            }
+            disponibilidad_tecnicos.append(tec_info)
+
+            for sl in slots:
+                rng = sl['rango']
+                if rng not in slots_index:
+                    slots_index[rng] = {
+                        "inicio_min": sl['inicio_min'],
+                        "fin_min": sl['fin_min'],
+                        "rango": rng,
+                        "tecnicos": []
+                    }
+                slots_index[rng]['tecnicos'].append({
+                    "id_tecnico": t['id_tecnico'],
+                    "nombre": nombre,
+                    "placa": t.get('placa') or 'S/P',
+                    "visitas_asignadas": visitas_asignadas
+                })
+
+        franjas_globales = sorted(slots_index.values(), key=lambda x: x['inicio_min'])
+        for fg in franjas_globales:
+            fg['tecnicos'].sort(key=lambda x: (x['visitas_asignadas'], x['nombre']))
+            fg['cantidad_tecnicos'] = len(fg['tecnicos'])
+
+        return jsonify({
+            "status": "success",
+            "fecha": raw_fecha,
+            "area": area_norm,
+            "duracion_min": duracion_min,
+            "tecnicos": disponibilidad_tecnicos,
+            "franjas_globales": franjas_globales
+        })
+    except Exception as e:
+        print(f"Error en disponibilidad_fecha: {e}")
         return jsonify({"status": "error", "message": str(e)}), 500
     finally:
         cursor.close()

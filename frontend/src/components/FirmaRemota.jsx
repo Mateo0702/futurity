@@ -184,7 +184,7 @@ export default function FirmaRemota({ token }) {
     <div style={styles.bodyBg}>
       <div style={styles.card}>
         <img src="/static/img/logo_futurity.png" alt="Futurity Logo" style={styles.logo} />
-        
+
         {!signed ? (
           <div>
             <h2 style={styles.title}>Firma de Conformidad</h2>
@@ -230,7 +230,7 @@ export default function FirmaRemota({ token }) {
 
 const styles = {
   bodyBg: {
-    backgroundColor: '#0f172a',
+    backgroundColor: '#09090b',
     minHeight: '100vh',
     display: 'flex',
     flexDirection: 'column',
@@ -242,7 +242,7 @@ const styles = {
     overflowY: 'auto'
   },
   centerBg: {
-    backgroundColor: '#0f172a',
+    backgroundColor: '#09090b',
     minHeight: '100vh',
     display: 'flex',
     alignItems: 'center',
@@ -253,7 +253,8 @@ const styles = {
     background: '#ffffff',
     padding: '30px 24px',
     borderRadius: '24px',
-    boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.3)',
+    borderTop: '5px solid #dc2626',
+    boxShadow: '0 20px 30px -5px rgba(0, 0, 0, 0.5)',
     width: '100%',
     maxWidth: '420px',
     textAlign: 'center',
@@ -265,21 +266,21 @@ const styles = {
     marginBottom: '16px'
   },
   title: {
-    color: '#0f172a',
+    color: '#0a0a0a',
     fontSize: '1.4rem',
-    fontWeight: 800,
+    fontWeight: 900,
     margin: '0 0 8px 0'
   },
   subtitle: {
-    color: '#475569',
+    color: '#3f3f46',
     fontSize: '0.88rem',
     margin: '0 0 20px 0',
     lineHeight: 1.5
   },
   canvasContainer: {
-    background: '#f8fafc',
+    background: '#fafafa',
     borderRadius: '16px',
-    border: '2px dashed #cbd5e1',
+    border: '2px dashed #d4d4d8',
     overflow: 'hidden',
     marginBottom: '20px',
     touchAction: 'none'
@@ -299,9 +300,9 @@ const styles = {
     flex: 1,
     padding: '12px',
     borderRadius: '12px',
-    border: '1px solid #cbd5e1',
-    background: 'transparent',
-    color: '#64748b',
+    border: '1px solid #d4d4d8',
+    background: '#ffffff',
+    color: '#18181b',
     fontWeight: 700,
     fontSize: '0.9rem',
     cursor: 'pointer'
@@ -311,12 +312,12 @@ const styles = {
     padding: '12px',
     borderRadius: '12px',
     border: 'none',
-    background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-    color: 'white',
+    background: 'linear-gradient(135deg, #dc2626 0%, #991b1b 100%)',
+    color: '#ffffff',
     fontWeight: 800,
     fontSize: '0.9rem',
     cursor: 'pointer',
-    boxShadow: '0 4px 12px rgba(16, 185, 129, 0.25)'
+    boxShadow: '0 4px 14px rgba(220, 38, 38, 0.35)'
   },
   successPanel: {
     padding: '20px 0'
