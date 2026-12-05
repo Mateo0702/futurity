@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { motion } from 'framer-motion';
+import { AnimatedTabPill, SmoothPanel } from './ui/MotionPrimitives';
 
 function PublicoCuadroMando({ fecha, token }) {
   const [data, setData] = useState(null);
@@ -137,9 +139,9 @@ function PublicoCuadroMando({ fecha, token }) {
 
   if (loading) {
     return (
-      <div style={{ height: '100vh', width: '100vw', background: 'linear-gradient(135deg, #07090e 0%, #0f172a 100%)', color: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Outfit, system-ui' }}>
+      <div style={{ height: '100vh', width: '100vw', background: 'linear-gradient(135deg, #070709 0%, #111116 100%)', color: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Outfit, system-ui' }}>
         <div style={{ textAlign: 'center' }}>
-          <i className="fa-solid fa-spinner fa-spin" style={{ fontSize: '3rem', color: '#6366f1', marginBottom: '16px' }}></i>
+          <i className="fa-solid fa-spinner fa-spin" style={{ fontSize: '3rem', color: '#ef4444', marginBottom: '16px' }}></i>
           <h2 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 800 }}>Cargando Reporte Operativo Diario...</h2>
         </div>
       </div>
@@ -148,12 +150,12 @@ function PublicoCuadroMando({ fecha, token }) {
 
   if (error) {
     return (
-      <div style={{ height: '100vh', width: '100vw', background: 'linear-gradient(135deg, #07090e 0%, #0f172a 100%)', color: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', fontFamily: 'Outfit, system-ui' }}>
-        <div style={{ background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.2)', borderRadius: '24px', padding: '40px 24px', maxWidth: '480px', textAlign: 'center', boxShadow: '0 15px 35px rgba(0, 0, 0, 0.3)' }}>
+      <div style={{ height: '100vh', width: '100vw', background: 'linear-gradient(135deg, #070709 0%, #111116 100%)', color: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', fontFamily: 'Outfit, system-ui' }}>
+        <SmoothPanel style={{ background: 'rgba(220, 38, 38, 0.08)', border: '1px solid rgba(220, 38, 38, 0.3)', borderRadius: '24px', padding: '40px 24px', maxWidth: '480px', textAlign: 'center', boxShadow: '0 15px 35px rgba(0, 0, 0, 0.4)' }}>
           <i className="fa-solid fa-triangle-exclamation" style={{ fontSize: '3.5rem', color: '#ef4444', marginBottom: '20px' }}></i>
-          <h2 style={{ fontSize: '1.6rem', fontWeight: 800, margin: '0 0 12px 0', color: '#f8fafc' }}>Acceso Denegado</h2>
-          <p style={{ fontSize: '0.95rem', color: '#94a3b8', margin: 0 }}>{error}</p>
-        </div>
+          <h2 style={{ fontSize: '1.6rem', fontWeight: 800, margin: '0 0 12px 0', color: '#ffffff' }}>Acceso Denegado</h2>
+          <p style={{ fontSize: '0.95rem', color: '#a1a1aa', margin: 0 }}>{error}</p>
+        </SmoothPanel>
       </div>
     );
   }
@@ -170,8 +172,8 @@ function PublicoCuadroMando({ fecha, token }) {
       style={{ 
         minHeight: '100vh', 
         width: '100vw', 
-        background: 'linear-gradient(135deg, #07090e 0%, #0f172a 100%)', 
-        color: '#f1f5f9', 
+        background: 'linear-gradient(135deg, #070709 0%, #111116 100%)', 
+        color: '#f8fafc', 
         padding: '20px', 
         display: 'flex', 
         flexDirection: 'column', 
@@ -244,57 +246,81 @@ function PublicoCuadroMando({ fecha, token }) {
       <div style={{ width: '100%', maxWidth: '950px', display: 'flex', flexDirection: 'column', gap: '20px', paddingBottom: '60px' }}>
         
         {/* HEADER */}
-        <div className="cmd-header-box" style={{ background: 'rgba(15, 23, 42, 0.6)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '24px', padding: '20px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '15px', flexWrap: 'wrap', boxShadow: '0 10px 30px rgba(0, 0, 0, 0.4)', position: 'relative', overflow: 'hidden' }}>
-          <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '2px', background: 'linear-gradient(90deg, #dc2626, #6366f1, #10b981)' }} />
+        <SmoothPanel className="cmd-header-box" style={{ background: 'rgba(17, 17, 22, 0.78)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', border: '1px solid rgba(255, 255, 255, 0.09)', borderRadius: '24px', padding: '20px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '15px', flexWrap: 'wrap', boxShadow: '0 14px 36px rgba(0, 0, 0, 0.45)', position: 'relative', overflow: 'hidden' }}>
+          <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '3px', background: 'linear-gradient(90deg, #dc2626 0%, #ffffff 50%, #dc2626 100%)' }} />
           
           <div className="cmd-header-title" style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-            <div style={{ width: '48px', height: '48px', background: 'linear-gradient(135deg, #dc2626 0%, #7f1d1d 100%)', borderRadius: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 8px 20px rgba(220, 38, 38, 0.3)', border: '1px solid rgba(255,255,255,0.1)' }}>
+            <div style={{ width: '48px', height: '48px', background: 'linear-gradient(135deg, #dc2626 0%, #7f1d1d 100%)', borderRadius: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 8px 20px rgba(220, 38, 38, 0.35)', border: '1px solid rgba(255,255,255,0.12)' }}>
               <i className="fa-solid fa-gauge-high" style={{ fontSize: '1.4rem', color: 'white' }}></i>
             </div>
             <div>
-              <h1 style={{ margin: 0, fontSize: '1.5rem', fontWeight: 900, letterSpacing: '-0.03em', background: 'linear-gradient(135deg, #ffffff 0%, #cbd5e1 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
+              <h1 style={{ margin: 0, fontSize: '1.5rem', fontWeight: 900, letterSpacing: '-0.03em', color: '#ffffff' }}>
                 FUTURITY
               </h1>
-              <p style={{ margin: 0, fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+              <p style={{ margin: 0, fontSize: '0.72rem', color: '#a1a1aa', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
                 Reporte Diario Call Center & Campo
               </p>
             </div>
           </div>
 
-          <div style={{ background: 'rgba(255, 255, 255, 0.05)', border: '1px solid rgba(255, 255, 255, 0.08)', padding: '8px 16px', borderRadius: '14px', fontSize: '0.88rem', fontWeight: 700, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <i className="fa-regular fa-calendar-days" style={{ color: '#38bdf8' }}></i>
+          <div style={{ background: 'rgba(255, 255, 255, 0.05)', border: '1px solid rgba(255, 255, 255, 0.1)', padding: '8px 16px', borderRadius: '14px', fontSize: '0.88rem', fontWeight: 700, color: '#ffffff', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <i className="fa-regular fa-calendar-days" style={{ color: '#ef4444' }}></i>
             <span>{data?.fecha || fecha}</span>
           </div>
-        </div>
+        </SmoothPanel>
 
         {/* PREMIUM TAB BAR */}
-        <div className="cmd-tab-bar" style={{ display: 'flex', background: 'rgba(15, 23, 42, 0.8)', padding: '6px', borderRadius: '18px', border: '1px solid rgba(255, 255, 255, 0.05)', gap: '4px' }}>
-          <button
-            type="button"
-            className="cmd-tab-button"
-            onClick={() => setActiveTab('tab-general')}
-            style={{ flex: 1, padding: '12px 8px', borderRadius: '14px', border: activeTab === 'tab-general' ? '1px solid rgba(255, 255, 255, 0.08)' : 'none', background: activeTab === 'tab-general' ? 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)' : 'transparent', color: activeTab === 'tab-general' ? '#ffffff' : '#94a3b8', fontWeight: 700, cursor: 'pointer', fontSize: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-          >
-            📊 Cuadro Mando
-          </button>
-
-          <button
-            type="button"
-            className="cmd-tab-button"
-            onClick={() => setActiveTab('tab-manana')}
-            style={{ flex: 1, padding: '12px 8px', borderRadius: '14px', border: activeTab === 'tab-manana' ? '1px solid rgba(255, 255, 255, 0.08)' : 'none', background: activeTab === 'tab-manana' ? 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)' : 'transparent', color: activeTab === 'tab-manana' ? '#ffffff' : '#94a3b8', fontWeight: 700, cursor: 'pointer', fontSize: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-          >
-            📅 Visitas Mañana ({visitasManana.length})
-          </button>
-
-          <button
-            type="button"
-            className="cmd-tab-button"
-            onClick={() => setActiveTab('tab-actividades')}
-            style={{ flex: 1, padding: '12px 8px', borderRadius: '14px', border: activeTab === 'tab-actividades' ? '1px solid rgba(255, 255, 255, 0.08)' : 'none', background: activeTab === 'tab-actividades' ? 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)' : 'transparent', color: activeTab === 'tab-actividades' ? '#ffffff' : '#94a3b8', fontWeight: 700, cursor: 'pointer', fontSize: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-          >
-            🛠️ Actividades ({actividadesTecnicos.length})
-          </button>
+        <div className="cmd-tab-bar" style={{ display: 'flex', background: 'rgba(17, 17, 22, 0.88)', padding: '6px', borderRadius: '18px', border: '1px solid rgba(255, 255, 255, 0.08)', gap: '4px' }}>
+          {[
+            { id: 'tab-general', label: '📊 Cuadro Mando' },
+            { id: 'tab-manana', label: `📅 Visitas Mañana (${visitasManana.length})` },
+            { id: 'tab-actividades', label: `🛠️ Actividades (${actividadesTecnicos.length})` }
+          ].map((tab) => {
+            const isTabActive = activeTab === tab.id;
+            return (
+              <motion.button
+                key={tab.id}
+                type="button"
+                whileTap={{ scale: 0.98 }}
+                className="cmd-tab-button"
+                onClick={() => setActiveTab(tab.id)}
+                style={{
+                  position: 'relative',
+                  isolation: 'isolate',
+                  flex: 1,
+                  padding: '12px 8px',
+                  borderRadius: '14px',
+                  border: 'none',
+                  background: 'transparent',
+                  color: isTabActive ? '#ffffff' : '#a1a1aa',
+                  fontWeight: isTabActive ? 800 : 700,
+                  cursor: 'pointer',
+                  fontSize: '0.85rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                  transition: 'color 0.2s ease'
+                }}
+              >
+                {isTabActive && (
+                  <AnimatedTabPill
+                    layoutId="publico-cm-tab-pill"
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      borderRadius: '14px',
+                      background: 'linear-gradient(135deg, #dc2626 0%, #991b1b 100%)',
+                      border: '1px solid rgba(255, 255, 255, 0.16)',
+                      boxShadow: '0 4px 16px rgba(220, 38, 38, 0.35)',
+                      zIndex: -1
+                    }}
+                  />
+                )}
+                <span>{tab.label}</span>
+              </motion.button>
+            );
+          })}
         </div>
 
         {/* TAB 1: CUADRO DE MANDO GENERAL */}
@@ -305,7 +331,7 @@ function PublicoCuadroMando({ fecha, token }) {
             <div className="cmd-grid-responsive" style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '20px' }}>
               
               {/* Call Center Card */}
-              <div style={{ background: 'rgba(15, 23, 42, 0.45)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', border: '1px solid rgba(255, 255, 255, 0.06)', borderRadius: '24px', overflow: 'hidden', boxShadow: '0 15px 30px rgba(0, 0, 0, 0.25)', display: 'flex', flexDirection: 'column' }}>
+              <SmoothPanel delay={0.04} style={{ background: 'rgba(17, 17, 22, 0.72)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '24px', overflow: 'hidden', boxShadow: '0 15px 30px rgba(0, 0, 0, 0.35)', display: 'flex', flexDirection: 'column' }}>
                 <div style={{ padding: '16px 20px', fontSize: '0.92rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'center', color: 'white', background: '#1e3a8a' }}>
                   Atenciones Diarias por Call Center
                 </div>
@@ -347,40 +373,40 @@ function PublicoCuadroMando({ fecha, token }) {
                     </tbody>
                   </table>
                 </div>
-              </div>
+              </SmoothPanel>
 
               {/* Field Tech KPIs Card */}
-              <div style={{ background: 'rgba(15, 23, 42, 0.45)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', border: '1px solid rgba(255, 255, 255, 0.06)', borderRadius: '24px', overflow: 'hidden', boxShadow: '0 15px 30px rgba(0, 0, 0, 0.25)', display: 'flex', flexDirection: 'column' }}>
-                <div style={{ padding: '16px 20px', fontSize: '0.92rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'center', color: 'white', background: '#1f2937' }}>
+              <SmoothPanel delay={0.08} style={{ background: 'rgba(17, 17, 22, 0.72)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '24px', overflow: 'hidden', boxShadow: '0 15px 30px rgba(0, 0, 0, 0.35)', display: 'flex', flexDirection: 'column' }}>
+                <div style={{ padding: '16px 20px', fontSize: '0.92rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'center', color: 'white', background: '#18181b', borderBottom: '1px solid rgba(220, 38, 38, 0.45)' }}>
                   Desempeño Operador de Campo (VT)
                 </div>
                 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', borderBottom: '1px solid rgba(255, 255, 255, 0.06)' }}>
-                  <div style={{ padding: '16px 12px', textAlign: 'center', borderRight: '1px solid rgba(255, 255, 255, 0.06)' }}>
-                    <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#94a3b8', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase', letterSpacing: '0.02em', textAlign: 'center' }}>Pendientes<br/>Anteriores</span>
-                    <div style={{ fontSize: '1.7rem', fontWeight: 900, marginTop: '6px', background: 'linear-gradient(135deg, #ffffff 0%, #cbd5e1 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>{kpis.pendientes_anteriores || 0}</div>
-                  </div>
-                  <div style={{ padding: '16px 12px', textAlign: 'center', borderRight: '1px solid rgba(255, 255, 255, 0.06)' }}>
-                    <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#94a3b8', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase', letterSpacing: '0.02em', textAlign: 'center' }}>Generadas<br/>Hoy</span>
-                    <div style={{ fontSize: '1.7rem', fontWeight: 900, marginTop: '6px', background: 'linear-gradient(135deg, #ffffff 0%, #cbd5e1 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>{kpis.generadas_hoy || 0}</div>
-                  </div>
-                  <div style={{ padding: '16px 12px', textAlign: 'center' }}>
-                    <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#94a3b8', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase', letterSpacing: '0.02em', textAlign: 'center' }}>Carga Total<br/>Visitas</span>
-                    <div style={{ fontSize: '1.7rem', fontWeight: 900, marginTop: '6px', background: 'linear-gradient(135deg, #38bdf8 0%, #0284c7 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>{kpis.total_carga || 0}</div>
-                  </div>
+                  <motion.div whileHover={{ y: -3 }} transition={{ duration: 0.16 }} style={{ padding: '16px 12px', textAlign: 'center', borderRight: '1px solid rgba(255, 255, 255, 0.06)' }}>
+                    <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#a1a1aa', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase', letterSpacing: '0.02em', textAlign: 'center' }}>Pendientes<br/>Anteriores</span>
+                    <div style={{ fontSize: '1.7rem', fontWeight: 900, marginTop: '6px', color: '#ffffff' }}>{kpis.pendientes_anteriores || 0}</div>
+                  </motion.div>
+                  <motion.div whileHover={{ y: -3 }} transition={{ duration: 0.16 }} style={{ padding: '16px 12px', textAlign: 'center', borderRight: '1px solid rgba(255, 255, 255, 0.06)' }}>
+                    <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#a1a1aa', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase', letterSpacing: '0.02em', textAlign: 'center' }}>Generadas<br/>Hoy</span>
+                    <div style={{ fontSize: '1.7rem', fontWeight: 900, marginTop: '6px', color: '#ffffff' }}>{kpis.generadas_hoy || 0}</div>
+                  </motion.div>
+                  <motion.div whileHover={{ y: -3 }} transition={{ duration: 0.16 }} style={{ padding: '16px 12px', textAlign: 'center' }}>
+                    <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#a1a1aa', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase', letterSpacing: '0.02em', textAlign: 'center' }}>Carga Total<br/>Visitas</span>
+                    <div style={{ fontSize: '1.7rem', fontWeight: 900, marginTop: '6px', color: '#38bdf8' }}>{kpis.total_carga || 0}</div>
+                  </motion.div>
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
-                  <div style={{ padding: '16px 12px', textAlign: 'center', borderRight: '1px solid rgba(255, 255, 255, 0.06)', background: 'rgba(30, 58, 138, 0.15)' }}>
-                    <span style={{ fontSize: '0.68rem', fontWeight: 700, height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase', color: '#93c5fd', textAlign: 'center' }}>Resueltas Hoy<br/>+ Cambios FO</span>
-                    <div style={{ fontSize: '1.7rem', fontWeight: 900, marginTop: '6px', background: 'linear-gradient(135deg, #60a5fa 0%, #2563eb 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>{kpis.atendidas_hoy || 0}</div>
-                  </div>
-                  <div style={{ padding: '16px 12px', textAlign: 'center', background: 'rgba(20, 83, 45, 0.12)' }}>
+                  <motion.div whileHover={{ y: -3 }} transition={{ duration: 0.16 }} style={{ padding: '16px 12px', textAlign: 'center', borderRight: '1px solid rgba(255, 255, 255, 0.06)', background: 'rgba(220, 38, 38, 0.1)' }}>
+                    <span style={{ fontSize: '0.68rem', fontWeight: 700, height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase', color: '#fca5a5', textAlign: 'center' }}>Resueltas Hoy<br/>+ Cambios FO</span>
+                    <div style={{ fontSize: '1.7rem', fontWeight: 900, marginTop: '6px', color: '#ef4444' }}>{kpis.atendidas_hoy || 0}</div>
+                  </motion.div>
+                  <motion.div whileHover={{ y: -3 }} transition={{ duration: 0.16 }} style={{ padding: '16px 12px', textAlign: 'center', background: 'rgba(16, 185, 129, 0.08)' }}>
                     <span style={{ fontSize: '0.68rem', fontWeight: 700, height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase', color: '#86efac', textAlign: 'center' }}>Pendientes<br/>Mañana</span>
-                    <div style={{ fontSize: '1.7rem', fontWeight: 900, marginTop: '6px', background: 'linear-gradient(135deg, #4ade80 0%, #15803d 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>{kpis.pendientes_manana || 0}</div>
-                  </div>
+                    <div style={{ fontSize: '1.7rem', fontWeight: 900, marginTop: '6px', color: '#4ade80' }}>{kpis.pendientes_manana || 0}</div>
+                  </motion.div>
                 </div>
-              </div>
+              </SmoothPanel>
             </div>
 
             {/* PROBLEMS AND SOLUTIONS EXPANSIONS */}
@@ -459,7 +485,7 @@ function PublicoCuadroMando({ fecha, token }) {
 
         {/* TAB 2: VISITAS MAÑANA */}
         {activeTab === 'tab-manana' && (
-          <div style={{ background: 'rgba(15, 23, 42, 0.45)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', border: '1px solid rgba(255, 255, 255, 0.06)', borderRadius: '24px', padding: '20px', boxShadow: '0 15px 30px rgba(0, 0, 0, 0.25)' }}>
+          <SmoothPanel style={{ background: 'rgba(17, 17, 22, 0.72)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '24px', padding: '20px', boxShadow: '0 15px 30px rgba(0, 0, 0, 0.35)' }}>
             <div style={{ background: '#1e3a8a', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'center', padding: '14px', marginBottom: '16px' }}>
               <i className="fa-solid fa-calendar-day" style={{ fontSize: '1.1rem', color: '#60a5fa' }}></i>
               <h2 style={{ fontSize: '1rem', fontWeight: 700, color: '#fff', margin: 0 }}>Visitas Planificadas para el Día Siguiente</h2>
@@ -500,12 +526,12 @@ function PublicoCuadroMando({ fecha, token }) {
                 No hay visitas agendadas para el día siguiente.
               </div>
             )}
-          </div>
+          </SmoothPanel>
         )}
 
         {/* TAB 3: ACTIVIDADES REALIZADAS */}
         {activeTab === 'tab-actividades' && (
-          <div style={{ background: 'rgba(15, 23, 42, 0.45)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', border: '1px solid rgba(255, 255, 255, 0.06)', borderRadius: '24px', padding: '20px', boxShadow: '0 15px 30px rgba(0, 0, 0, 0.25)' }}>
+          <SmoothPanel style={{ background: 'rgba(17, 17, 22, 0.72)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '24px', padding: '20px', boxShadow: '0 15px 30px rgba(0, 0, 0, 0.35)' }}>
             <div style={{ background: '#14532d', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'center', padding: '14px', marginBottom: '16px' }}>
               <i className="fa-solid fa-screwdriver-wrench" style={{ fontSize: '1.1rem', color: '#4ade80' }}></i>
               <h2 style={{ fontSize: '1rem', fontWeight: 700, color: '#fff', margin: 0 }}>Resumen de Actividades de Técnicos Realizadas Hoy</h2>
@@ -548,7 +574,7 @@ function PublicoCuadroMando({ fecha, token }) {
                 No se registran actividades finalizadas para el día de hoy.
               </div>
             )}
-          </div>
+          </SmoothPanel>
         )}
 
         {/* FOOTER */}

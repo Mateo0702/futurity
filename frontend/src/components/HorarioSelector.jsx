@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 
 // Generar lista de horas desde 07:30 hasta 19:30 en intervalos de 15 o 30 min
 const HORAS_OPCIONES = [];
@@ -50,6 +50,7 @@ export default function HorarioSelector({
   const [horaInicio, setHoraInicio] = useState('09:00');
   const [duracionMin, setDuracionMin] = useState(60);
   const [manualText, setManualText] = useState('');
+  const lastEmittedValueRef = useRef(null);
 
   // Sugerir duración al cambiar servicio o problema si aún no se ha modificado manualmente
   useEffect(() => {
@@ -59,21 +60,32 @@ export default function HorarioSelector({
     }
   }, [servicio, problema, activeArea]);
 
-  // Parsear valor inicial si ya viene con un rango o texto
+  // Parsear valor inicial o externo sin interrumpir la escritura en modo MANUAL
   useEffect(() => {
+    if (value === lastEmittedValueRef.current) {
+      return;
+    }
+
     if (!value) {
       setModo('ESPECIFICO');
+      setManualText('');
       return;
     }
 
     const valLower = value.toLowerCase().trim();
-    if (valLower.includes('coordinar') || valLower.includes('flexible') || valLower === 'sin horario') {
+    if (
+      valLower === 'coordinar' ||
+      valLower === 'por coordinar' ||
+      valLower === 'dejar por coordinar' ||
+      valLower === 'flexible' ||
+      valLower === 'sin horario'
+    ) {
       setModo('COORDINAR');
       return;
     }
 
-    // Probar si tiene rango tipo "11:30 - 14:00" o "11:30 a 14:00"
-    const match = value.match(/(\d{1,2}):(\d{2})\s*(?:-|a)\s*(\d{1,2}):(\d{2})/);
+    // Probar si es rango estándar exacto tipo "11:30 - 14:00" o "11:30 a 14:00"
+    const match = value.match(/^\s*(\d{1,2}):(\d{2})\s*(?:-|a)\s*(\d{1,2}):(\d{2})\s*$/);
     if (match) {
       const h1 = match[1].padStart(2, '0');
       const m1 = match[2];
@@ -89,7 +101,7 @@ export default function HorarioSelector({
       setModo('ESPECIFICO');
     } else {
       setManualText(value);
-      // Si no es rango estándar ni coordinar, mantener en manual
+      setModo('MANUAL');
     }
   }, [value]);
 
@@ -106,14 +118,17 @@ export default function HorarioSelector({
 
   // Actualizar el valor hacia el componente padre
   const notificarCambio = (nuevoModo, nuevaHoraIni, nuevaDurMin, textoLibre) => {
+    let emitted = '';
     if (nuevoModo === 'COORDINAR') {
-      onChange('COORDINAR');
+      emitted = 'COORDINAR';
     } else if (nuevoModo === 'ESPECIFICO') {
       const fin = calcularHoraFin(nuevaHoraIni, nuevaDurMin);
-      onChange(`${nuevaHoraIni} - ${fin}`);
+      emitted = `${nuevaHoraIni} - ${fin}`;
     } else if (nuevoModo === 'MANUAL') {
-      onChange(textoLibre);
+      emitted = textoLibre;
     }
+    lastEmittedValueRef.current = emitted;
+    onChange(emitted);
   };
 
   const handleSeleccionarModo = (nuevoModo) => {
@@ -309,7 +324,9 @@ export default function HorarioSelector({
             const nuevoModo = modo === 'MANUAL' ? 'ESPECIFICO' : 'MANUAL';
             setModo(nuevoModo);
             if (nuevoModo === 'MANUAL') {
-              notificarCambio('MANUAL', horaInicio, duracionMin, manualText || value);
+              const textoInicial = manualText || (value && value !== 'COORDINAR' ? value : '');
+              setManualText(textoInicial);
+              notificarCambio('MANUAL', horaInicio, duracionMin, textoInicial);
             } else {
               notificarCambio('ESPECIFICO', horaInicio, duracionMin, manualText);
             }

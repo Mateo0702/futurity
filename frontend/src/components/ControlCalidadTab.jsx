@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import AuditoriaVisitasTab from './AuditoriaVisitasTab';
+import { GlassStatsCard, AnimatedTabPill } from './ui/MotionPrimitives';
 
 const PREGUNTAS_ARCOTEL = [
   { key: 'p1', num: 1, dim: 'AMABILIDAD', label: 'El trato o actitud del personal hacia el usuario', color: '#0284c7', icon: 'fa-solid fa-handshake-angle' },
@@ -167,59 +168,34 @@ function ControlCalidadTab({ token }) {
     <div id="tab-control-calidad" className="tab-content active" style={{ display: 'block', padding: '25px', overflowY: 'auto', flexGrow: 1 }}>
 
       {/* Sub-Tabs Switcher */}
-      <div style={{
-        display: 'flex',
-        gap: '10px',
-        marginBottom: '20px',
-        background: 'var(--card-bg)',
-        padding: '8px 12px',
-        borderRadius: '16px',
-        border: '1px solid var(--border-color)',
-        width: 'fit-content'
-      }}>
-        <button
-          type="button"
-          onClick={() => setSubTab('auditoria-visitas')}
-          style={{
-            padding: '10px 20px',
-            borderRadius: '12px',
-            border: subTab === 'auditoria-visitas' ? 'none' : '1px solid transparent',
-            background: subTab === 'auditoria-visitas' ? '#1f497d' : 'transparent',
-            color: subTab === 'auditoria-visitas' ? '#ffffff' : 'var(--sidebar-text)',
-            fontWeight: 900,
-            fontSize: '0.86rem',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            boxShadow: subTab === 'auditoria-visitas' ? '0 4px 12px rgba(31, 73, 125, 0.3)' : 'none',
-            transition: 'all 0.2s ease'
-          }}
-        >
-          <i className="fa-solid fa-clipboard-check"></i> 📋 Auditoría de Visitas 24h
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSubTab('momento-verdad')}
-          style={{
-            padding: '10px 20px',
-            borderRadius: '12px',
-            border: subTab === 'momento-verdad' ? 'none' : '1px solid transparent',
-            background: subTab === 'momento-verdad' ? '#1f497d' : 'transparent',
-            color: subTab === 'momento-verdad' ? '#ffffff' : 'var(--sidebar-text)',
-            fontWeight: 900,
-            fontSize: '0.86rem',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            boxShadow: subTab === 'momento-verdad' ? '0 4px 12px rgba(31, 73, 125, 0.3)' : 'none',
-            transition: 'all 0.2s ease'
-          }}
-        >
-          <i className="fa-solid fa-chart-simple"></i> 📊 Momento de Verdad (En Caliente)
-        </button>
+      <div className="metricas-subtabs-bar" style={{ width: 'fit-content' }}>
+        {[
+          { id: 'auditoria-visitas', label: '📋 Auditoría de Visitas 24h', icon: 'fa-clipboard-check', color: 'var(--primary)' },
+          { id: 'momento-verdad', label: '📊 Momento de Verdad (En Caliente)', icon: 'fa-chart-simple', color: 'var(--primary)' }
+        ].map((item) => {
+          const isSubActive = subTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setSubTab(item.id)}
+              className="metricas-subtab-btn"
+              style={{
+                color: isSubActive ? item.color : 'var(--sidebar-text)',
+                fontWeight: 900,
+                fontSize: '0.86rem'
+              }}
+            >
+              {isSubActive && (
+                <AnimatedTabPill
+                  layoutId="calidad-subtab-pill"
+                  className="metricas-subtab-pill"
+                />
+              )}
+              <i className={`fa-solid ${item.icon}`}></i> {item.label}
+            </button>
+          );
+        })}
       </div>
 
       {subTab === 'auditoria-visitas' ? (
@@ -325,24 +301,24 @@ function ControlCalidadTab({ token }) {
 
           {/* KPI Cards Grid */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px', marginBottom: '25px' }}>
-            <div style={{ background: 'var(--card-bg)', padding: '22px', borderRadius: '20px', border: '1px solid var(--border-color)', borderLeft: '6px solid #0284c7', boxShadow: 'var(--shadow-sm)' }}>
+            <GlassStatsCard delay={0} style={{ display: 'block', padding: '22px', borderRadius: '20px', borderLeft: '6px solid #0284c7' }}>
               <h6 style={{ margin: '0 0 6px 0', color: 'var(--sidebar-text)', fontSize: '0.8rem', fontWeight: 800, textTransform: 'uppercase' }}>Promedio Global</h6>
               <h3 style={{ margin: 0, fontSize: '2.2rem', color: 'var(--text-main)', fontWeight: 900 }}>
                 {parseFloat(kpis.promedio_global || 0).toFixed(2)} <span style={{ fontSize: '1rem', color: 'var(--sidebar-text)', fontWeight: 600 }}>/ 10</span>
               </h3>
-            </div>
-            <div style={{ background: 'var(--card-bg)', padding: '22px', borderRadius: '20px', border: '1px solid var(--border-color)', borderLeft: '6px solid #10b981', boxShadow: 'var(--shadow-sm)' }}>
+            </GlassStatsCard>
+            <GlassStatsCard delay={0.05} style={{ display: 'block', padding: '22px', borderRadius: '20px', borderLeft: '6px solid #10b981' }}>
               <h6 style={{ margin: '0 0 6px 0', color: 'var(--sidebar-text)', fontSize: '0.8rem', fontWeight: 800, textTransform: 'uppercase' }}>Total Calificadas</h6>
               <h3 style={{ margin: 0, fontSize: '2.2rem', color: '#10b981', fontWeight: 900 }}>
                 {kpis.total_calificadas || 0}
               </h3>
-            </div>
-            <div style={{ background: 'var(--card-bg)', padding: '22px', borderRadius: '20px', border: '1px solid var(--border-color)', borderLeft: '6px solid #ef4444', boxShadow: 'var(--shadow-sm)' }}>
+            </GlassStatsCard>
+            <GlassStatsCard delay={0.1} style={{ display: 'block', padding: '22px', borderRadius: '20px', borderLeft: '6px solid #ef4444' }}>
               <h6 style={{ margin: '0 0 6px 0', color: 'var(--sidebar-text)', fontSize: '0.8rem', fontWeight: 800, textTransform: 'uppercase' }}>Alertas Críticas (≤6 / 10)</h6>
               <h3 style={{ margin: 0, fontSize: '2.2rem', color: '#ef4444', fontWeight: 900 }}>
                 {kpis.alertas_criticas || 0}
               </h3>
-            </div>
+            </GlassStatsCard>
           </div>
 
           {/* Desglose por Categoría */}

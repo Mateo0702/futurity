@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { motion } from 'framer-motion';
+import { GlassStatsCard, AnimatedTabPill } from './ui/MotionPrimitives';
 
 function MetricasTab({ token, user }) {
   // Date helpers
@@ -1239,74 +1241,42 @@ function MetricasTab({ token, user }) {
       </div>
 
       {/* Sub-tabs bar */}
-      <div style={{ display: 'flex', gap: '10px', marginBottom: '25px', borderBottom: '2px solid var(--border-color)', paddingBottom: '10px', flexWrap: 'wrap' }}>
-        {['ADMIN', 'SUPERVISOR_ATC'].includes(role) && (
-          <button
-            type="button"
-            onClick={() => setSubTab('calidad-atc')}
-            style={{
-              background: 'none', border: 'none', padding: '10px 20px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', transition: 'all 0.2s',
-              fontSize: '0.95rem',
-              color: subTab === 'calidad-atc' ? '#8b5cf6' : 'var(--sidebar-text)',
-              borderBottom: subTab === 'calidad-atc' ? '3px solid #8b5cf6' : 'none',
-              fontWeight: subTab === 'calidad-atc' ? '800' : '700'
-            }}
-          >
-            <i className="fa-solid fa-star" style={{ color: '#8b5cf6' }}></i> Calidad Call Center
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => setSubTab('visitas')}
-          style={{
-            background: 'none', border: 'none', padding: '10px 20px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', transition: 'all 0.2s',
-            fontSize: '0.95rem',
-            color: subTab === 'visitas' ? 'var(--primary)' : 'var(--sidebar-text)',
-            borderBottom: subTab === 'visitas' ? '3px solid var(--primary)' : 'none',
-            fontWeight: subTab === 'visitas' ? '800' : '700'
-          }}
-        >
-          <i className="fa-solid fa-truck-ramp-box"></i> Visitas Técnicas (VT)
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('atenciones')}
-          style={{
-            background: 'none', border: 'none', padding: '10px 20px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', transition: 'all 0.2s',
-            fontSize: '0.95rem',
-            color: subTab === 'atenciones' ? 'var(--primary)' : 'var(--sidebar-text)',
-            borderBottom: subTab === 'atenciones' ? '3px solid var(--primary)' : 'none',
-            fontWeight: subTab === 'atenciones' ? '800' : '700'
-          }}
-        >
-          <i className="fa-solid fa-headset"></i> Atenciones Diarias
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('tiempos')}
-          style={{
-            background: 'none', border: 'none', padding: '10px 20px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', transition: 'all 0.2s',
-            fontSize: '0.95rem',
-            color: subTab === 'tiempos' ? 'var(--primary)' : 'var(--sidebar-text)',
-            borderBottom: subTab === 'tiempos' ? '3px solid var(--primary)' : 'none',
-            fontWeight: subTab === 'tiempos' ? '800' : '700'
-          }}
-        >
-          <i className="fa-solid fa-clock"></i> Tiempos y Rendimiento
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubTab('modernizacion')}
-          style={{
-            background: 'none', border: 'none', padding: '10px 20px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', transition: 'all 0.2s',
-            fontSize: '0.95rem',
-            color: subTab === 'modernizacion' ? '#e11d48' : 'var(--sidebar-text)',
-            borderBottom: subTab === 'modernizacion' ? '3px solid #e11d48' : 'none',
-            fontWeight: subTab === 'modernizacion' ? '800' : '700'
-          }}
-        >
-          <i className="fa-solid fa-microchip"></i> Plan Modernización de Equipos
-        </button>
+      <div className="metricas-subtabs-bar">
+        {[
+          ...(['ADMIN', 'SUPERVISOR_ATC'].includes(role)
+            ? [{ id: 'calidad-atc', label: 'Calidad Call Center', icon: 'fa-star', activeColor: '#8b5cf6' }]
+            : []),
+          { id: 'visitas', label: 'Visitas Técnicas (VT)', icon: 'fa-truck-ramp-box', activeColor: 'var(--primary)' },
+          { id: 'atenciones', label: 'Atenciones Diarias', icon: 'fa-headset', activeColor: 'var(--primary)' },
+          { id: 'tiempos', label: 'Tiempos y Rendimiento', icon: 'fa-clock', activeColor: 'var(--primary)' },
+          { id: 'modernizacion', label: 'Plan Modernización de Equipos', icon: 'fa-microchip', activeColor: '#e11d48' }
+        ].map((tabItem) => {
+          const isSubActive = subTab === tabItem.id;
+          return (
+            <button
+              key={tabItem.id}
+              type="button"
+              onClick={() => setSubTab(tabItem.id)}
+              className="metricas-subtab-btn"
+              style={{
+                color: isSubActive ? tabItem.activeColor : 'var(--sidebar-text)',
+                fontWeight: isSubActive ? '800' : '700'
+              }}
+            >
+              {isSubActive && (
+                <AnimatedTabPill
+                  layoutId="metricas-subtab-pill"
+                  className="metricas-subtab-pill"
+                />
+              )}
+              <i
+                className={`fa-solid ${tabItem.icon}`}
+                style={{ color: isSubActive || tabItem.id === 'calidad-atc' ? tabItem.activeColor : 'inherit' }}
+              ></i>
+              <span>{tabItem.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Main Loader */}
@@ -1325,7 +1295,7 @@ function MetricasTab({ token, user }) {
             <div>
               {/* KPIs Grid */}
               <div className="metric-kpi-grid">
-                <div className="metric-kpi-card">
+                <GlassStatsCard delay={0}>
                   <div className="metric-kpi-icon" style={{ background: 'rgba(220,38,38,0.1)', color: '#dc2626' }}>
                     <i className="fa-solid fa-wrench"></i>
                   </div>
@@ -1333,8 +1303,8 @@ function MetricasTab({ token, user }) {
                     <h3 style={{ color: 'var(--text-main)' }}>{dataVisitas.kpis?.total_visitas || 0}</h3>
                     <p>Total Visitas</p>
                   </div>
-                </div>
-                <div className="metric-kpi-card">
+                </GlassStatsCard>
+                <GlassStatsCard delay={0.05}>
                   <div className="metric-kpi-icon" style={{ background: 'rgba(16,185,129,0.1)', color: '#10b981' }}>
                     <i className="fa-solid fa-circle-check"></i>
                   </div>
@@ -1342,8 +1312,8 @@ function MetricasTab({ token, user }) {
                     <h3 style={{ color: 'var(--text-main)' }}>{dataVisitas.kpis?.tasa_efectividad || 0}%</h3>
                     <p>Efectividad</p>
                   </div>
-                </div>
-                <div className="metric-kpi-card">
+                </GlassStatsCard>
+                <GlassStatsCard delay={0.1}>
                   <div className="metric-kpi-icon" style={{ background: 'rgba(245,158,11,0.1)', color: '#f59e0b' }}>
                     <i className="fa-solid fa-clock"></i>
                   </div>
@@ -1351,7 +1321,7 @@ function MetricasTab({ token, user }) {
                     <h3 style={{ color: 'var(--text-main)' }}>{dataVisitas.kpis?.tiempo_promedio || 0} min</h3>
                     <p>Duración Promedio</p>
                   </div>
-                </div>
+                </GlassStatsCard>
               </div>
 
               {/* Charts grid */}
@@ -1462,7 +1432,7 @@ function MetricasTab({ token, user }) {
             <div>
               {/* KPIs Grid */}
               <div className="metric-kpi-grid">
-                <div className="metric-kpi-card">
+                <GlassStatsCard delay={0}>
                   <div className="metric-kpi-icon" style={{ background: 'rgba(99, 102, 241, 0.1)', color: '#6366f1' }}>
                     <i className="fa-solid fa-headset"></i>
                   </div>
@@ -1470,8 +1440,8 @@ function MetricasTab({ token, user }) {
                     <h3 style={{ color: 'var(--text-main)' }}>{dataAtenciones.kpis?.total_atenciones || 0}</h3>
                     <p>Total Atenciones</p>
                   </div>
-                </div>
-                <div className="metric-kpi-card">
+                </GlassStatsCard>
+                <GlassStatsCard delay={0.05}>
                   <div className="metric-kpi-icon" style={{ background: 'rgba(16,185,129,0.1)', color: '#10b981' }}>
                     <i className="fa-solid fa-circle-info"></i>
                   </div>
@@ -1481,8 +1451,8 @@ function MetricasTab({ token, user }) {
                     </h3>
                     <p>Motivo Principal</p>
                   </div>
-                </div>
-                <div className="metric-kpi-card">
+                </GlassStatsCard>
+                <GlassStatsCard delay={0.1}>
                   <div className="metric-kpi-icon" style={{ background: 'rgba(245,158,11,0.1)', color: '#f59e0b' }}>
                     <i className="fa-solid fa-comments"></i>
                   </div>
@@ -1501,7 +1471,7 @@ function MetricasTab({ token, user }) {
                     </h3>
                     <p>Canal Principal</p>
                   </div>
-                </div>
+                </GlassStatsCard>
               </div>
 
               {/* Charts grid */}
@@ -1556,7 +1526,7 @@ function MetricasTab({ token, user }) {
             <div>
               {/* KPIs Grid */}
               <div className="metric-kpi-grid">
-                <div className="metric-kpi-card">
+                <GlassStatsCard delay={0}>
                   <div className="metric-kpi-icon" style={{ background: 'rgba(59,130,246,0.1)', color: '#3b82f6' }}>
                     <i className="fa-solid fa-car"></i>
                   </div>
@@ -1564,8 +1534,8 @@ function MetricasTab({ token, user }) {
                     <h3 style={{ color: 'var(--text-main)' }}>{dataTiempos.kpis?.avg_traslado || 0} min</h3>
                     <p>Traslado Promedio</p>
                   </div>
-                </div>
-                <div className="metric-kpi-card">
+                </GlassStatsCard>
+                <GlassStatsCard delay={0.05}>
                   <div className="metric-kpi-icon" style={{ background: 'rgba(16,185,129,0.1)', color: '#10b981' }}>
                     <i className="fa-solid fa-screwdriver-wrench"></i>
                   </div>
@@ -1573,8 +1543,8 @@ function MetricasTab({ token, user }) {
                     <h3 style={{ color: 'var(--text-main)' }}>{dataTiempos.kpis?.avg_resolucion || 0} min</h3>
                     <p>Resolución Promedio</p>
                   </div>
-                </div>
-                <div className="metric-kpi-card">
+                </GlassStatsCard>
+                <GlassStatsCard delay={0.1}>
                   <div className="metric-kpi-icon" style={{ background: 'rgba(99,102,241,0.1)', color: '#6366f1' }}>
                     <i className="fa-solid fa-clock"></i>
                   </div>
@@ -1582,8 +1552,8 @@ function MetricasTab({ token, user }) {
                     <h3 style={{ color: 'var(--text-main)' }}>{dataTiempos.kpis?.avg_total || 0} min</h3>
                     <p>Tiempo Total Promedio</p>
                   </div>
-                </div>
-                <div className="metric-kpi-card">
+                </GlassStatsCard>
+                <GlassStatsCard delay={0.15}>
                   <div className="metric-kpi-icon" style={{ background: 'rgba(245,158,11,0.1)', color: '#f59e0b' }}>
                     <i className="fa-solid fa-circle-check"></i>
                   </div>
@@ -1591,7 +1561,7 @@ function MetricasTab({ token, user }) {
                     <h3 style={{ color: 'var(--text-main)' }}>{dataTiempos.kpis?.tasa_efectividad || 0}%</h3>
                     <p>Cumplimiento Estimado</p>
                   </div>
-                </div>
+                </GlassStatsCard>
               </div>
 
               {/* Charts grid */}
@@ -2209,7 +2179,7 @@ function MetricasTab({ token, user }) {
                     return (
                       <div className="metric-kpi-grid">
                         {/* KPI 1: Total Evaluadas */}
-                        <div className="metric-kpi-card" style={{ borderLeft: '4px solid #10b981' }}>
+                        <GlassStatsCard delay={0} style={{ borderLeft: '4px solid #10b981' }}>
                           <div className="metric-kpi-icon" style={{ background: 'rgba(16,185,129,0.12)', color: '#10b981' }}>
                             <i className="fa-solid fa-phone-volume"></i>
                           </div>
@@ -2220,10 +2190,10 @@ function MetricasTab({ token, user }) {
                               De {c.total_asignadas || 0} asignadas · {c.pendientes || 0} pendientes
                             </span>
                           </div>
-                        </div>
+                        </GlassStatsCard>
 
                         {/* KPI 2: Contactabilidad */}
-                        <div className="metric-kpi-card" style={{ borderLeft: '4px solid #0284c7' }}>
+                        <GlassStatsCard delay={0.05} style={{ borderLeft: '4px solid #0284c7' }}>
                           <div className="metric-kpi-icon" style={{ background: 'rgba(2,132,199,0.12)', color: '#0284c7' }}>
                             <i className="fa-solid fa-signal"></i>
                           </div>
@@ -2234,10 +2204,10 @@ function MetricasTab({ token, user }) {
                               {c.no_contestaron || 0} no contesta · {c.no_auditadas || 0} descartadas
                             </span>
                           </div>
-                        </div>
+                        </GlassStatsCard>
 
                         {/* KPI 3: Calificación Global */}
-                        <div className="metric-kpi-card" style={{ borderLeft: `4px solid ${notaBadgeColor}` }}>
+                        <GlassStatsCard delay={0.1} style={{ borderLeft: `4px solid ${notaBadgeColor}` }}>
                           <div className="metric-kpi-icon" style={{ background: `${notaBadgeColor}1a`, color: notaBadgeColor }}>
                             <i className="fa-solid fa-star"></i>
                           </div>
@@ -2262,10 +2232,10 @@ function MetricasTab({ token, user }) {
                               Basado en {p.total_calificadas || 0} auditorías completas (/10)
                             </span>
                           </div>
-                        </div>
+                        </GlassStatsCard>
 
                         {/* KPI 4: Asesor Destacado */}
-                        <div className="metric-kpi-card" style={{ borderLeft: '4px solid #8b5cf6' }}>
+                        <GlassStatsCard delay={0.15} style={{ borderLeft: '4px solid #8b5cf6' }}>
                           <div className="metric-kpi-icon" style={{ background: 'rgba(139,92,246,0.12)', color: '#8b5cf6' }}>
                             <i className="fa-solid fa-crown"></i>
                           </div>
@@ -2278,7 +2248,7 @@ function MetricasTab({ token, user }) {
                               {top?.promedio_total ? `Promedio: ${top.promedio_total} / 10 (${top.total_evaluadas} eval.)` : 'Pendiente de calificación'}
                             </span>
                           </div>
-                        </div>
+                        </GlassStatsCard>
                       </div>
                     );
                   })()}
@@ -2308,15 +2278,22 @@ function MetricasTab({ token, user }) {
                           const val = dataCalidadAtc.promedios_preguntas[dim.key] || 0;
                           const pct = Math.min(100, Math.max(0, (val / 10) * 100));
                           return (
-                            <div key={idx} style={{
-                              background: 'var(--profile-bg)',
-                              padding: '14px 16px',
-                              borderRadius: '14px',
-                              border: '1px solid var(--border-color)',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: '8px'
-                            }}>
+                            <motion.div
+                              key={idx}
+                              initial={{ opacity: 0, y: 8 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{ duration: 0.25, delay: idx * 0.04 }}
+                              whileHover={{ y: -3 }}
+                              style={{
+                                background: 'var(--profile-bg)',
+                                padding: '14px 16px',
+                                borderRadius: '14px',
+                                border: '1px solid var(--border-color)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '8px'
+                              }}
+                            >
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                 <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-main)' }}>
                                   <i className={`fa-solid ${dim.icon}`} style={{ color: dim.color, marginRight: '6px' }}></i>
@@ -2327,9 +2304,14 @@ function MetricasTab({ token, user }) {
                                 </span>
                               </div>
                               <div style={{ height: '6px', background: 'rgba(148, 163, 184, 0.2)', borderRadius: '6px', overflow: 'hidden' }}>
-                                <div style={{ width: `${pct}%`, height: '100%', background: dim.color, borderRadius: '6px', transition: 'width 0.4s ease' }} />
+                                <motion.div
+                                  initial={{ width: 0 }}
+                                  animate={{ width: `${pct}%` }}
+                                  transition={{ duration: 0.55, delay: 0.1 + idx * 0.04, ease: [0.22, 1, 0.36, 1] }}
+                                  style={{ height: '100%', background: dim.color, borderRadius: '6px' }}
+                                />
                               </div>
-                            </div>
+                            </motion.div>
                           );
                         })}
                       </div>

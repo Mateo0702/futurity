@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import EncuestaCliente from './EncuestaCliente';
+import { AnimatedTabPill, SmoothPanel } from './ui/MotionPrimitives';
 
 export default function SeguimientoCliente({ token }) {
   const [loading, setLoading] = useState(true);
@@ -221,52 +223,76 @@ export default function SeguimientoCliente({ token }) {
 
       {/* BARRA DE NAVEGACIÓN ENTRE LAS 3 FASES */}
       <nav style={styles.tabNav}>
-        <button
-          type="button"
-          onClick={() => handleSelectTab('info')}
-          style={{
-            ...styles.tabButton,
-            color: activeTab === 'info' ? '#ffffff' : '#a1a1aa',
-            borderBottom: activeTab === 'info' ? '3px solid #dc2626' : '3px solid transparent'
-          }}
-        >
-          <i className="fa-solid fa-clipboard-list" style={{ fontSize: '0.9rem', color: activeTab === 'info' ? '#ef4444' : 'inherit' }}></i>
-          <span>Visita</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => handleSelectTab('mapa')}
-          style={{
-            ...styles.tabButton,
-            color: activeTab === 'mapa' ? '#ffffff' : '#a1a1aa',
-            borderBottom: activeTab === 'mapa' ? '3px solid #dc2626' : '3px solid transparent'
-          }}
-        >
-          <i className="fa-solid fa-map-location-dot" style={{ fontSize: '0.9rem', color: activeTab === 'mapa' ? '#ef4444' : 'inherit' }}></i>
-          <span>Mapa</span>
-          {isEnRuta && (
-            <span style={styles.livePulseDot} title="Técnico en ruta activa"></span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => handleSelectTab('encuesta')}
-          style={{
-            ...styles.tabButton,
-            color: activeTab === 'encuesta' ? '#ffffff' : '#a1a1aa',
-            borderBottom: activeTab === 'encuesta' ? '3px solid #dc2626' : '3px solid transparent'
-          }}
-        >
-          <i className="fa-solid fa-star" style={{ fontSize: '0.9rem', color: (activeTab === 'encuesta' || isFinalizada) ? '#ef4444' : 'inherit' }}></i>
-          <span>Calificar</span>
-          {isFinalizada && !data?.ya_respondida && (
-            <span style={{ fontSize: '0.62rem', background: '#dc2626', color: '#ffffff', padding: '1px 6px', borderRadius: '6px', fontWeight: 900, letterSpacing: '0.02em' }}>
-              LISTA
-            </span>
-          )}
-        </button>
+        {[
+          {
+            id: 'info',
+            label: 'Visita',
+            icon: 'fa-clipboard-list',
+            iconActive: activeTab === 'info'
+          },
+          {
+            id: 'mapa',
+            label: 'Mapa',
+            icon: 'fa-map-location-dot',
+            iconActive: activeTab === 'mapa',
+            liveDot: isEnRuta
+          },
+          {
+            id: 'encuesta',
+            label: 'Calificar',
+            icon: 'fa-star',
+            iconActive: activeTab === 'encuesta' || isFinalizada,
+            readyBadge: isFinalizada && !data?.ya_respondida
+          }
+        ].map((tabItem) => {
+          const isTabActive = activeTab === tabItem.id;
+          return (
+            <button
+              key={tabItem.id}
+              type="button"
+              onClick={() => handleSelectTab(tabItem.id)}
+              style={{
+                ...styles.tabButton,
+                position: 'relative',
+                color: isTabActive ? '#ffffff' : '#a1a1aa'
+              }}
+            >
+              <i
+                className={`fa-solid ${tabItem.icon}`}
+                style={{ fontSize: '0.9rem', color: tabItem.iconActive ? '#ef4444' : 'inherit' }}
+              ></i>
+              <span>{tabItem.label}</span>
+              {tabItem.liveDot && (
+                <motion.span
+                  animate={{ scale: [1, 1.35, 1], opacity: [1, 0.55, 1] }}
+                  transition={{ duration: 1.4, repeat: Infinity, ease: 'easeInOut' }}
+                  style={styles.livePulseDot}
+                  title="Técnico en ruta activa"
+                />
+              )}
+              {tabItem.readyBadge && (
+                <span style={{ fontSize: '0.62rem', background: '#dc2626', color: '#ffffff', padding: '1px 6px', borderRadius: '6px', fontWeight: 900, letterSpacing: '0.02em' }}>
+                  LISTA
+                </span>
+              )}
+              {isTabActive && (
+                <AnimatedTabPill
+                  layoutId="cliente-tab-indicator"
+                  style={{
+                    position: 'absolute',
+                    left: '14%',
+                    right: '14%',
+                    bottom: 0,
+                    height: '3px',
+                    borderRadius: '3px 3px 0 0',
+                    background: '#dc2626',
+                    boxShadow: '0 0 10px rgba(220, 38, 38, 0.75)'
+                  }}
+                />
+              )}
+            </button>
+          );
+        })}
       </nav>
 
       {/* CONTENIDO PRINCIPAL */}
@@ -279,47 +305,79 @@ export default function SeguimientoCliente({ token }) {
           <div style={{ padding: '20px 16px 40px 16px', maxWidth: '560px', width: '100%', margin: '0 auto', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: '16px' }}>
             
             {/* PROGRESS STEPPER */}
-            <div style={styles.stepperContainer}>
+            <SmoothPanel style={styles.stepperContainer}>
               <div style={styles.stepItem}>
-                <div style={{ ...styles.stepCircle, background: '#dc2626', color: '#ffffff' }}>
+                <div style={{ ...styles.stepCircle, background: '#dc2626', color: '#ffffff', boxShadow: '0 0 12px rgba(220, 38, 38, 0.45)' }}>
                   <i className="fa-solid fa-check"></i>
                 </div>
                 <span style={{ ...styles.stepLabel, color: '#ffffff' }}>Agendada</span>
               </div>
-              <div style={{ ...styles.stepLine, background: (isEnRuta || isEnProgreso || isFinalizada) ? '#dc2626' : 'rgba(255,255,255,0.12)' }}></div>
+              <div style={{ ...styles.stepLine, background: 'rgba(255,255,255,0.12)', overflow: 'hidden', borderRadius: '2px' }}>
+                <motion.div
+                  initial={false}
+                  animate={{ width: (isEnRuta || isEnProgreso || isFinalizada) ? '100%' : '0%' }}
+                  transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                  style={{ height: '100%', background: '#dc2626' }}
+                />
+              </div>
               <div style={styles.stepItem}>
-                <div style={{ ...styles.stepCircle, background: (isEnRuta || isEnProgreso || isFinalizada) ? '#dc2626' : isPendiente ? 'rgba(220, 38, 38, 0.22)' : 'rgba(255,255,255,0.1)', color: (isEnRuta || isEnProgreso || isFinalizada) ? '#ffffff' : '#ef4444', border: isPendiente ? '1px solid #dc2626' : 'none' }}>
+                <motion.div
+                  animate={isEnRuta ? { scale: [1, 1.09, 1], boxShadow: ['0 0 0 rgba(220,38,38,0)', '0 0 14px rgba(220,38,38,0.65)', '0 0 0 rgba(220,38,38,0)'] } : {}}
+                  transition={isEnRuta ? { duration: 1.8, repeat: Infinity } : undefined}
+                  style={{ ...styles.stepCircle, background: (isEnRuta || isEnProgreso || isFinalizada) ? '#dc2626' : isPendiente ? 'rgba(220, 38, 38, 0.22)' : 'rgba(255,255,255,0.1)', color: (isEnRuta || isEnProgreso || isFinalizada) ? '#ffffff' : '#ef4444', border: isPendiente ? '1px solid #dc2626' : 'none' }}
+                >
                   {isEnRuta ? <i className="fa-solid fa-car-side"></i> : (isEnProgreso || isFinalizada) ? <i className="fa-solid fa-check"></i> : '2'}
-                </div>
+                </motion.div>
                 <span style={{ ...styles.stepLabel, color: isEnRuta ? '#ffffff' : 'inherit', fontWeight: isEnRuta ? 800 : 600 }}>En Camino</span>
               </div>
-              <div style={{ ...styles.stepLine, background: (isEnProgreso || isFinalizada) ? '#dc2626' : 'rgba(255,255,255,0.12)' }}></div>
+              <div style={{ ...styles.stepLine, background: 'rgba(255,255,255,0.12)', overflow: 'hidden', borderRadius: '2px' }}>
+                <motion.div
+                  initial={false}
+                  animate={{ width: (isEnProgreso || isFinalizada) ? '100%' : '0%' }}
+                  transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                  style={{ height: '100%', background: '#dc2626' }}
+                />
+              </div>
               <div style={styles.stepItem}>
-                <div style={{ ...styles.stepCircle, background: (isEnProgreso || isFinalizada) ? '#dc2626' : 'rgba(255,255,255,0.08)', color: (isEnProgreso || isFinalizada) ? '#ffffff' : '#a1a1aa' }}>
+                <motion.div
+                  animate={isEnProgreso ? { scale: [1, 1.09, 1], boxShadow: ['0 0 0 rgba(220,38,38,0)', '0 0 14px rgba(220,38,38,0.65)', '0 0 0 rgba(220,38,38,0)'] } : {}}
+                  transition={isEnProgreso ? { duration: 1.8, repeat: Infinity } : undefined}
+                  style={{ ...styles.stepCircle, background: (isEnProgreso || isFinalizada) ? '#dc2626' : 'rgba(255,255,255,0.08)', color: (isEnProgreso || isFinalizada) ? '#ffffff' : '#a1a1aa' }}
+                >
                   {isFinalizada ? <i className="fa-solid fa-check"></i> : isEnProgreso ? <i className="fa-solid fa-wrench"></i> : '3'}
-                </div>
+                </motion.div>
                 <span style={{ ...styles.stepLabel, color: isEnProgreso ? '#ffffff' : 'inherit', fontWeight: isEnProgreso ? 800 : 600 }}>En Sitio</span>
               </div>
-              <div style={{ ...styles.stepLine, background: isFinalizada ? '#dc2626' : 'rgba(255,255,255,0.12)' }}></div>
+              <div style={{ ...styles.stepLine, background: 'rgba(255,255,255,0.12)', overflow: 'hidden', borderRadius: '2px' }}>
+                <motion.div
+                  initial={false}
+                  animate={{ width: isFinalizada ? '100%' : '0%' }}
+                  transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                  style={{ height: '100%', background: '#dc2626' }}
+                />
+              </div>
               <div style={styles.stepItem}>
-                <div style={{ ...styles.stepCircle, background: isFinalizada ? '#ffffff' : 'rgba(255,255,255,0.08)', color: isFinalizada ? '#0a0a0a' : '#a1a1aa' }}>
+                <div style={{ ...styles.stepCircle, background: isFinalizada ? '#ffffff' : 'rgba(255,255,255,0.08)', color: isFinalizada ? '#0a0a0a' : '#a1a1aa', boxShadow: isFinalizada ? '0 0 14px rgba(255,255,255,0.45)' : 'none' }}>
                   <i className="fa-solid fa-star"></i>
                 </div>
                 <span style={{ ...styles.stepLabel, color: isFinalizada ? '#ffffff' : 'inherit', fontWeight: isFinalizada ? 800 : 600 }}>Concluida</span>
               </div>
-            </div>
+            </SmoothPanel>
 
             {/* BANNER ESTADO */}
-            <div style={{
-              background: 'linear-gradient(135deg, rgba(220, 38, 38, 0.22) 0%, rgba(17, 17, 17, 0.95) 100%)',
-              border: '1px solid #dc2626',
-              borderRadius: '16px',
-              padding: '16px 18px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '12px'
-            }}>
+            <SmoothPanel
+              delay={0.05}
+              style={{
+                background: 'linear-gradient(135deg, rgba(220, 38, 38, 0.22) 0%, rgba(17, 17, 17, 0.95) 100%)',
+                border: '1px solid #dc2626',
+                borderRadius: '16px',
+                padding: '16px 18px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px'
+              }}
+            >
               <div>
                 <span style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#fca5a5', display: 'block' }}>
                   Estado de tu atención
@@ -331,8 +389,10 @@ export default function SeguimientoCliente({ token }) {
                    '📅 Visita Programada'}
                 </strong>
               </div>
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.96 }}
                 onClick={() => handleSelectTab(isFinalizada ? 'encuesta' : 'mapa')}
                 style={{
                   padding: '9px 14px',
@@ -351,11 +411,11 @@ export default function SeguimientoCliente({ token }) {
                 }}
               >
                 {isFinalizada ? 'Calificar' : 'Ver Mapa'} <i className="fa-solid fa-arrow-right"></i>
-              </button>
-            </div>
+              </motion.button>
+            </SmoothPanel>
 
             {/* TARJETA DATOS DE LA CITA */}
-            <div style={styles.card}>
+            <SmoothPanel delay={0.1} style={styles.card}>
               <h3 style={styles.cardTitle}>
                 <i className="fa-solid fa-calendar-check" style={{ color: '#ef4444' }}></i> Detalles de tu Cita
               </h3>
@@ -393,10 +453,10 @@ export default function SeguimientoCliente({ token }) {
                   </strong>
                 </div>
               </div>
-            </div>
+            </SmoothPanel>
 
             {/* TARJETA PERSONAL TÉCNICO Y VEHÍCULO */}
-            <div style={styles.card}>
+            <SmoothPanel delay={0.15} style={styles.card}>
               <h3 style={styles.cardTitle}>
                 <i className="fa-solid fa-id-card" style={{ color: '#ef4444' }}></i> Cuadrilla Técnica Asignada
               </h3>
@@ -444,7 +504,7 @@ export default function SeguimientoCliente({ token }) {
                   Por tu seguridad, todo nuestro personal viste uniforme oficial de Futurity y porta credencial de identificación corporativa.
                 </p>
               </div>
-            </div>
+            </SmoothPanel>
 
           </div>
         </div>
@@ -458,8 +518,22 @@ export default function SeguimientoCliente({ token }) {
             {isPendiente && (
               <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 24px', textAlign: 'center', background: '#09090b' }}>
                 <div style={styles.radarContainer}>
-                  <div style={styles.radarPulse}></div>
-                  <i className="fa-solid fa-car-side" style={{ fontSize: '2.8rem', color: '#ef4444', position: 'relative', zIndex: 2 }}></i>
+                  <motion.div
+                    animate={{ scale: [0.95, 1.38], opacity: [0.65, 0] }}
+                    transition={{ duration: 1.9, repeat: Infinity, ease: 'easeOut' }}
+                    style={styles.radarPulse}
+                  />
+                  <motion.div
+                    animate={{ scale: [0.95, 1.38], opacity: [0.55, 0] }}
+                    transition={{ duration: 1.9, delay: 0.95, repeat: Infinity, ease: 'easeOut' }}
+                    style={styles.radarPulse}
+                  />
+                  <motion.i
+                    animate={{ y: [0, -3, 0] }}
+                    transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+                    className="fa-solid fa-car-side"
+                    style={{ fontSize: '2.8rem', color: '#ef4444', position: 'relative', zIndex: 2 }}
+                  />
                 </div>
 
                 <h3 style={{ margin: '24px 0 8px 0', fontSize: '1.3rem', fontWeight: 900, color: '#ffffff' }}>
@@ -497,10 +571,19 @@ export default function SeguimientoCliente({ token }) {
                 <div ref={mapRef} id="map-seguimiento" style={{ flex: 1, minHeight: '55vh', width: '100%' }} />
 
                 {/* Floating bottom card with technician info */}
-                <div style={styles.floatingMapCard}>
+                <motion.div
+                  initial={{ opacity: 0, y: 24 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                  style={styles.floatingMapCard}
+                >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
                     <span style={{ fontSize: '0.72rem', fontWeight: 900, background: '#dc2626', color: '#ffffff', padding: '3px 10px', borderRadius: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                      <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#ffffff', display: 'inline-block' }}></span> EN CAMINO A TU DOMICILIO
+                      <motion.span
+                        animate={{ opacity: [1, 0.3, 1] }}
+                        transition={{ duration: 1.2, repeat: Infinity }}
+                        style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#ffffff', display: 'inline-block' }}
+                      /> EN CAMINO A TU DOMICILIO
                     </span>
                     <span style={{ fontSize: '0.78rem', color: '#a1a1aa', fontWeight: 700 }}>
                       Placa: <strong style={{ color: '#f87171' }}>{data.placa || 'S/P'}</strong>
@@ -512,7 +595,7 @@ export default function SeguimientoCliente({ token }) {
                   <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: '#a1a1aa' }}>
                     El mapa se actualiza automáticamente cada 5 segundos siguiendo la ubicación GPS del vehículo.
                   </p>
-                </div>
+                </motion.div>
               </div>
             )}
 
@@ -588,45 +671,55 @@ export default function SeguimientoCliente({ token }) {
       </main>
 
       {/* MODAL DE FOTO AMPLIADA */}
-      {modalFoto && (
-        <div
-          onClick={() => setModalFoto(null)}
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            width: '100vw',
-            height: '100vh',
-            background: 'rgba(0,0,0,0.88)',
-            zIndex: 999999,
-            display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'center',
-            flexDirection: 'column',
-            padding: '20px',
-            boxSizing: 'border-box',
-            cursor: 'pointer'
-          }}
-        >
-          <span style={{ color: 'white', fontSize: '2.2rem', position: 'absolute', top: '15px', right: '25px' }}>&times;</span>
-          <img
-            src={modalFoto.src}
-            alt="Foto Ampliada"
+      <AnimatePresence>
+        {modalFoto && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={() => setModalFoto(null)}
             style={{
-              borderRadius: modalFoto.round ? '50%' : '14px',
-              width: modalFoto.round ? '240px' : 'auto',
-              height: modalFoto.round ? '240px' : 'auto',
-              maxWidth: '90%',
-              maxHeight: '60vh',
-              objectFit: 'cover',
-              boxShadow: '0 10px 30px rgba(0,0,0,0.6)',
-              border: '2px solid rgba(255,255,255,0.2)'
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              width: '100vw',
+              height: '100vh',
+              background: 'rgba(0,0,0,0.88)',
+              zIndex: 999999,
+              display: 'flex',
+              justifyContent: 'center',
+              alignItems: 'center',
+              flexDirection: 'column',
+              padding: '20px',
+              boxSizing: 'border-box',
+              cursor: 'pointer'
             }}
-          />
-          <p style={{ color: 'white', marginTop: '18px', fontWeight: 800, fontSize: '1.05rem', textAlign: 'center' }}>{modalFoto.title}</p>
-          <p style={{ color: '#94a3b8', fontSize: '0.78rem', margin: '4px 0 0 0' }}>Toca en cualquier parte para cerrar</p>
-        </div>
-      )}
+          >
+            <span style={{ color: 'white', fontSize: '2.2rem', position: 'absolute', top: '15px', right: '25px' }}>&times;</span>
+            <motion.img
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              src={modalFoto.src}
+              alt="Foto Ampliada"
+              style={{
+                borderRadius: modalFoto.round ? '50%' : '14px',
+                width: modalFoto.round ? '240px' : 'auto',
+                height: modalFoto.round ? '240px' : 'auto',
+                maxWidth: '90%',
+                maxHeight: '60vh',
+                objectFit: 'cover',
+                boxShadow: '0 10px 30px rgba(0,0,0,0.6)',
+                border: '2px solid rgba(255,255,255,0.2)'
+              }}
+            />
+            <p style={{ color: 'white', marginTop: '18px', fontWeight: 800, fontSize: '1.05rem', textAlign: 'center' }}>{modalFoto.title}</p>
+            <p style={{ color: '#94a3b8', fontSize: '0.78rem', margin: '4px 0 0 0' }}>Toca en cualquier parte para cerrar</p>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

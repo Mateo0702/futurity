@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { motion } from 'framer-motion';
 
 const MESES = [
   { id: 1, nombre: 'Enero', abrev: 'ENE' },
@@ -429,7 +430,12 @@ export default function ReporteArcotelSubTab({ token }) {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
         
         {/* KPI GPON */}
-        <div 
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25, delay: 0 }}
+          whileHover={{ y: -4 }}
+          whileTap={{ scale: 0.99 }}
           onClick={() => setActiveReportTab('gpon')}
           style={{
             background: activeReportTab === 'gpon' ? 'rgba(37, 99, 235, 0.08)' : 'var(--card-bg)',
@@ -437,7 +443,7 @@ export default function ReporteArcotelSubTab({ token }) {
             padding: '18px 20px',
             borderRadius: '16px',
             cursor: 'pointer',
-            transition: 'all 0.2s ease',
+            transition: 'border-color 0.2s ease, background 0.2s ease',
             boxShadow: 'var(--shadow-sm)'
           }}
         >
@@ -460,10 +466,15 @@ export default function ReporteArcotelSubTab({ token }) {
           <span style={{ fontSize: '0.78rem', color: 'var(--sidebar-text)', marginTop: '4px', display: 'block' }}>
             Tiempo Promedio de Reparación de Averías
           </span>
-        </div>
+        </motion.div>
 
         {/* KPI HFC */}
-        <div 
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25, delay: 0.05 }}
+          whileHover={{ y: -4 }}
+          whileTap={{ scale: 0.99 }}
           onClick={() => setActiveReportTab('hfc')}
           style={{
             background: activeReportTab === 'hfc' ? 'rgba(234, 88, 12, 0.08)' : 'var(--card-bg)',
@@ -471,7 +482,7 @@ export default function ReporteArcotelSubTab({ token }) {
             padding: '18px 20px',
             borderRadius: '16px',
             cursor: 'pointer',
-            transition: 'all 0.2s ease',
+            transition: 'border-color 0.2s ease, background 0.2s ease',
             boxShadow: 'var(--shadow-sm)'
           }}
         >
@@ -494,10 +505,15 @@ export default function ReporteArcotelSubTab({ token }) {
           <span style={{ fontSize: '0.78rem', color: 'var(--sidebar-text)', marginTop: '4px', display: 'block' }}>
             Trimestre: {reportData.trimestre}
           </span>
-        </div>
+        </motion.div>
 
         {/* KPI VELOCIDAD */}
-        <div 
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25, delay: 0.1 }}
+          whileHover={{ y: -4 }}
+          whileTap={{ scale: 0.99 }}
           onClick={() => setActiveReportTab('velocidad')}
           style={{
             background: activeReportTab === 'velocidad' ? 'rgba(147, 51, 234, 0.08)' : 'var(--card-bg)',
@@ -505,7 +521,7 @@ export default function ReporteArcotelSubTab({ token }) {
             padding: '18px 20px',
             borderRadius: '16px',
             cursor: 'pointer',
-            transition: 'all 0.2s ease',
+            transition: 'border-color 0.2s ease, background 0.2s ease',
             boxShadow: 'var(--shadow-sm)'
           }}
         >
@@ -528,16 +544,22 @@ export default function ReporteArcotelSubTab({ token }) {
           <span style={{ fontSize: '0.78rem', color: 'var(--sidebar-text)', marginTop: '4px', display: 'block' }}>
             Capacidad Suministrada (20% por defecto)
           </span>
-        </div>
+        </motion.div>
 
         {/* KPI TOTAL GENERAL */}
-        <div style={{
-          background: 'var(--card-bg)',
-          border: '1px solid var(--border-color)',
-          padding: '18px 20px',
-          borderRadius: '16px',
-          boxShadow: 'var(--shadow-sm)'
-        }}>
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25, delay: 0.15 }}
+          whileHover={{ y: -4 }}
+          style={{
+            background: 'var(--card-bg)',
+            border: '1px solid var(--border-color)',
+            padding: '18px 20px',
+            borderRadius: '16px',
+            boxShadow: 'var(--shadow-sm)'
+          }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
             <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--sidebar-text)', textTransform: 'uppercase' }}>
               Cumplimiento Regulatorio
@@ -557,7 +579,7 @@ export default function ReporteArcotelSubTab({ token }) {
           <span style={{ fontSize: '0.78rem', color: 'var(--sidebar-text)', marginTop: '4px', display: 'block' }}>
             {MESES.find(m => m.id === Number(mes))?.nombre.toUpperCase()} {anio}
           </span>
-        </div>
+        </motion.div>
 
       </div>
 

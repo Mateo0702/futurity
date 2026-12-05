@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { motion } from 'framer-motion';
+import { AnimatedTabPill } from './ui/MotionPrimitives';
 
 function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLogout, onSwitchToTecnico }) {
   const [collapsed, setCollapsed] = useState(() => {
@@ -150,16 +152,76 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
     }
   };
 
+  const navItems = [
+    {
+      id: 'visitas',
+      icon: 'fa-calendar-days',
+      label: activeArea === 'INSTALACIONES' || role === 'CALIDAD' ? 'Instalaciones del Día' : 'Visitas del Día'
+    },
+    {
+      id: 'mapa-tecnicos',
+      icon: 'fa-map-location-dot',
+      label: role === 'CALIDAD' ? 'Rastreo de Técnicos' : 'Mapa en Vivo'
+    },
+    {
+      id: 'registro',
+      icon: 'fa-pen-to-square',
+      label: activeArea === 'INSTALACIONES' || role === 'CALIDAD' ? 'Registrar Instalación' : 'Registrar Visita'
+    },
+    {
+      id: 'buscar-cliente',
+      icon: 'fa-magnifying-glass',
+      label: 'Atención y Clientes'
+    },
+    {
+      id: 'metricas',
+      icon: role === 'CALIDAD' ? 'fa-clock' : 'fa-chart-line',
+      label: role === 'CALIDAD' ? 'Tiempos y Rendimiento' : 'Métricas y Tiempos'
+    },
+    {
+      id: 'reportes',
+      icon: 'fa-file-invoice',
+      label: 'Reportes Calidad'
+    },
+    {
+      id: 'control-calidad',
+      icon: 'fa-star',
+      label: 'Control de Calidad'
+    },
+    {
+      id: 'auditoria-atc',
+      icon: 'fa-phone-volume',
+      label: 'Auditoría ATC',
+      iconColor: '#10b981',
+      bold: true
+    },
+    {
+      id: 'asignacion-busetas',
+      icon: 'fa-truck-front',
+      label: 'Asignación de Furgonetas'
+    },
+    {
+      id: 'inventario',
+      icon: 'fa-boxes-stacked',
+      label: 'Inventario / Bodega'
+    },
+    {
+      id: 'usuarios',
+      icon: 'fa-users-gear',
+      label: role === 'ADMIN' ? 'Usuarios y Técnicos' : 'Recordatorios y Bloqueos'
+    }
+  ];
+
   return (
-    <nav className={`sidebar ${collapsed ? 'collapsed' : ''}`} style={{ transition: 'all 0.2s ease', flexShrink: 0 }}>
+    <nav className={`sidebar ${collapsed ? 'collapsed' : ''}`} style={{ flexShrink: 0 }}>
       <div className="sidebar-header">
-        <div className="logo-container" style={{ opacity: collapsed ? 0 : 1, maxWidth: collapsed ? 0 : '200px', display: 'flex', alignItems: 'center', gap: '8px', transition: 'all 0.2s ease' }}>
-          <img src="/img/logo_futurity.png" alt="Logo" style={{ width: '20px', height: '20px', objectFit: 'contain', flexShrink: 0 }} />
+        <div className="logo-container" style={{ opacity: collapsed ? 0 : 1, maxWidth: collapsed ? 0 : '200px', display: 'flex', alignItems: 'center', gap: '10px', transition: 'all 0.2s ease' }}>
+          <img src="/img/logo_futurity.png" alt="Logo" style={{ width: '24px', height: '24px', objectFit: 'contain', flexShrink: 0 }} />
           <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-            <span style={{ fontWeight: 900, fontSize: '1.12rem', color: 'var(--text-main)', letterSpacing: '-0.02em', lineHeight: 1.1 }}>
+            <span style={{ fontWeight: 900, fontSize: '1.14rem', color: '#ffffff', letterSpacing: '-0.02em', lineHeight: 1.1 }}>
               Futurity
             </span>
-            <span style={{ fontSize: '0.62rem', color: '#60a5fa', letterSpacing: '0.04em', fontWeight: 700, textTransform: 'uppercase' }}>
+            <span style={{ fontSize: '0.62rem', color: '#f87171', letterSpacing: '0.05em', fontWeight: 800, textTransform: 'uppercase' }}>
               Potenciado por Atlas
             </span>
           </div>
@@ -175,10 +237,10 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
 
       {/* Conmutador de Área Operativa (Oculto para CALIDAD) */}
       {role !== 'CALIDAD' && (
-        <div className="sidebar-area-selector" style={{ padding: '10px 20px', borderBottom: '1px solid var(--border-color)', marginBottom: '10px' }}>
+        <div className="sidebar-area-selector" style={{ padding: '10px 20px', borderBottom: '1px solid rgba(255,255,255,0.08)', marginBottom: '10px' }}>
           {!collapsed && (
-            <div style={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--sidebar-text)', marginBottom: '6px', fontWeight: 700 }}>
-              <i className="fa-solid fa-network-wired"></i> Área Operativa
+            <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#a1a1aa', marginBottom: '6px', fontWeight: 700 }}>
+              <i className="fa-solid fa-network-wired" style={{ color: '#f87171', marginRight: '4px' }}></i> Área Operativa
             </div>
           )}
 
@@ -188,7 +250,7 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
                 className="segmented-slider"
                 style={{
                   transform: activeArea === 'INSTALACIONES' ? 'translateX(100%)' : 'translateX(0%)',
-                  transition: 'transform 0.2s ease'
+                  transition: 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)'
                 }}
               ></div>
               <button
@@ -208,7 +270,7 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
             </div>
           ) : (
             !collapsed && (
-              <div className="static-area-badge">
+              <div className="static-area-badge" style={{ background: 'rgba(255,255,255,0.07)', color: '#ffffff', border: '1px solid rgba(255,255,255,0.12)' }}>
                 {activeArea === 'INSTALACIONES' ? '🔌 Calidad' : '🛠️ Soporte'}
               </div>
             )
@@ -218,11 +280,11 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
 
       {/* Buscador Rápido de SN (Sólo ADMIN y BODEGA) */}
       {['ADMIN', 'BODEGA'].includes(role) && (
-        <div style={{ padding: collapsed ? '0 10px 10px 10px' : '0 18px 12px 18px', borderBottom: '1px solid var(--border-color)', marginBottom: '10px' }}>
+        <div style={{ padding: collapsed ? '0 10px 10px 10px' : '0 18px 12px 18px', borderBottom: '1px solid rgba(255,255,255,0.08)', marginBottom: '10px' }}>
           {!collapsed ? (
             <div>
-              <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--sidebar-text)', marginBottom: '6px', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <i className="fa-solid fa-barcode" style={{ color: '#1f497d' }}></i> Rastrear SN Router/ONU
+              <div style={{ fontSize: '0.67rem', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#a1a1aa', marginBottom: '6px', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <i className="fa-solid fa-barcode" style={{ color: '#ef4444' }}></i> Rastrear SN Router/ONU
               </div>
               <form onSubmit={(e) => { e.preventDefault(); ejecutarRastreo(snQuery); }} style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                 <input
@@ -234,9 +296,9 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
                     width: '100%',
                     padding: '8px 30px 8px 10px',
                     borderRadius: '10px',
-                    border: '1px solid var(--border-color)',
-                    background: 'var(--profile-bg)',
-                    color: 'var(--text-main)',
+                    border: '1px solid rgba(255,255,255,0.12)',
+                    background: 'rgba(255,255,255,0.06)',
+                    color: '#ffffff',
                     fontSize: '0.78rem',
                     fontWeight: 700,
                     boxSizing: 'border-box'
@@ -250,7 +312,7 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
                     right: '6px',
                     background: 'none',
                     border: 'none',
-                    color: '#1f497d',
+                    color: '#f87171',
                     cursor: 'pointer',
                     fontSize: '0.85rem',
                     padding: '2px 4px'
@@ -269,7 +331,7 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
                 setShowSnModal(true);
               }}
               title="Rastrear SN de Router / ONU"
-              style={{ justifyContent: 'center', borderRadius: '10px', background: 'rgba(31, 73, 125, 0.08)', color: '#1f497d' }}
+              style={{ justifyContent: 'center', borderRadius: '10px', background: 'rgba(220, 38, 38, 0.16)', color: '#f87171' }}
             >
               <i className="fa-solid fa-barcode" style={{ fontSize: '1.15rem' }}></i>
             </div>
@@ -279,129 +341,56 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
 
       {/* Menú de Navegación */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', flexGrow: 1, overflowY: 'auto' }}>
-        {isVisible('visitas') && (
-          <div
-            className={`nav-item ${activeTab === 'visitas' ? 'active' : ''}`}
-            onClick={() => onTabChange('visitas')}
-          >
-            <i className="fa-solid fa-calendar-days" style={{ fontSize: '1.1rem', width: '20px' }}></i>
-            <span style={{ marginLeft: '10px', display: collapsed ? 'none' : 'inline' }}>
-              {activeArea === 'INSTALACIONES' || role === 'CALIDAD' ? 'Instalaciones del Día' : 'Visitas del Día'}
-            </span>
-          </div>
-        )}
-
-        {isVisible('mapa-tecnicos') && (
-          <div
-            className={`nav-item ${activeTab === 'mapa-tecnicos' ? 'active' : ''}`}
-            onClick={() => onTabChange('mapa-tecnicos')}
-          >
-            <i className="fa-solid fa-map-location-dot" style={{ fontSize: '1.1rem', width: '20px' }}></i>
-            <span style={{ marginLeft: '10px', display: collapsed ? 'none' : 'inline' }}>
-              {role === 'CALIDAD' ? 'Rastreo de Técnicos' : 'Mapa en Vivo'}
-            </span>
-          </div>
-        )}
-
-        {isVisible('registro') && (
-          <div
-            className={`nav-item ${activeTab === 'registro' ? 'active' : ''}`}
-            onClick={() => onTabChange('registro')}
-          >
-            <i className="fa-solid fa-pen-to-square" style={{ fontSize: '1.1rem', width: '20px' }}></i>
-            <span style={{ marginLeft: '10px', display: collapsed ? 'none' : 'inline' }}>
-              {activeArea === 'INSTALACIONES' || role === 'CALIDAD' ? 'Registrar Instalación' : 'Registrar Visita'}
-            </span>
-          </div>
-        )}
-
-        {isVisible('buscar-cliente') && (
-          <div
-            className={`nav-item ${activeTab === 'buscar-cliente' ? 'active' : ''}`}
-            onClick={() => onTabChange('buscar-cliente')}
-          >
-            <i className="fa-solid fa-magnifying-glass" style={{ fontSize: '1.1rem', width: '20px' }}></i>
-            <span style={{ marginLeft: '10px', display: collapsed ? 'none' : 'inline' }}>Atención y Clientes</span>
-          </div>
-        )}
-
-        {isVisible('metricas') && (
-          <div
-            className={`nav-item ${activeTab === 'metricas' ? 'active' : ''}`}
-            onClick={() => onTabChange('metricas')}
-          >
-            <i className={`fa-solid ${role === 'CALIDAD' ? 'fa-clock' : 'fa-chart-line'}`} style={{ fontSize: '1.1rem', width: '20px' }}></i>
-            <span style={{ marginLeft: '10px', display: collapsed ? 'none' : 'inline' }}>
-              {role === 'CALIDAD' ? 'Tiempos y Rendimiento' : 'Métricas y Tiempos'}
-            </span>
-          </div>
-        )}
-
-        {isVisible('reportes') && (
-          <div
-            className={`nav-item ${activeTab === 'reportes' ? 'active' : ''}`}
-            onClick={() => onTabChange('reportes')}
-          >
-            <i className="fa-solid fa-file-invoice" style={{ fontSize: '1.1rem', width: '20px' }}></i>
-            <span style={{ marginLeft: '10px', display: collapsed ? 'none' : 'inline' }}>Reportes Calidad</span>
-          </div>
-        )}
-
-        {isVisible('control-calidad') && (
-          <div
-            className={`nav-item ${activeTab === 'control-calidad' ? 'active' : ''}`}
-            onClick={() => onTabChange('control-calidad')}
-          >
-            <i className="fa-solid fa-star" style={{ fontSize: '1.1rem', width: '20px' }}></i>
-            <span style={{ marginLeft: '10px', display: collapsed ? 'none' : 'inline' }}>Control de Calidad</span>
-          </div>
-        )}
-
-        {isVisible('auditoria-atc') && (
-          <div
-            className={`nav-item ${activeTab === 'auditoria-atc' ? 'active' : ''}`}
-            onClick={() => onTabChange('auditoria-atc')}
-          >
-            <i className="fa-solid fa-phone-volume" style={{ fontSize: '1.1rem', width: '20px', color: '#10b981' }}></i>
-            <span style={{ marginLeft: '10px', display: collapsed ? 'none' : 'inline', fontWeight: 'bold' }}>Auditoría ATC</span>
-          </div>
-        )}
-
-        {isVisible('asignacion-busetas') && (
-          <div
-            className={`nav-item ${activeTab === 'asignacion-busetas' ? 'active' : ''}`}
-            onClick={() => onTabChange('asignacion-busetas')}
-          >
-            <i className="fa-solid fa-truck-front" style={{ fontSize: '1.1rem', width: '20px' }}></i>
-            <span style={{ marginLeft: '10px', display: collapsed ? 'none' : 'inline' }}>Asignación de Furgonetas</span>
-          </div>
-        )}
-
-        {isVisible('inventario') && (
-          <div
-            className={`nav-item ${activeTab === 'inventario' ? 'active' : ''}`}
-            onClick={() => onTabChange('inventario')}
-          >
-            <i className="fa-solid fa-boxes-stacked" style={{ fontSize: '1.1rem', width: '20px' }}></i>
-            <span style={{ marginLeft: '10px', display: collapsed ? 'none' : 'inline' }}>Inventario / Bodega</span>
-          </div>
-        )}
-
-        {isVisible('usuarios') && (
-          <div
-            className={`nav-item ${activeTab === 'usuarios' ? 'active' : ''}`}
-            onClick={() => onTabChange('usuarios')}
-          >
-            <i className="fa-solid fa-users-gear" style={{ fontSize: '1.1rem', width: '20px' }}></i>
-            <span style={{ marginLeft: '10px', display: collapsed ? 'none' : 'inline' }}>
-              {role === 'ADMIN' ? 'Usuarios y Técnicos' : 'Recordatorios y Bloqueos'}
-            </span>
-          </div>
-        )}
+        {navItems.filter((item) => isVisible(item.id)).map((item) => {
+          const isActive = activeTab === item.id;
+          return (
+            <motion.div
+              key={item.id}
+              whileHover={{ x: collapsed ? 0 : 3 }}
+              whileTap={{ scale: 0.98 }}
+              className={`nav-item ${isActive ? 'active' : ''}`}
+              onClick={() => onTabChange(item.id)}
+              title={collapsed ? item.label : undefined}
+            >
+              {isActive && (
+                <AnimatedTabPill
+                  layoutId="sidebar-active-pill"
+                  className="sidebar-nav-pill"
+                />
+              )}
+              {isActive && !collapsed && (
+                <span style={{
+                  position: 'absolute',
+                  left: '0px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  width: '3px',
+                  height: '18px',
+                  borderRadius: '0 4px 4px 0',
+                  background: '#ef4444',
+                  boxShadow: '0 0 10px #ef4444'
+                }} />
+              )}
+              <i
+                className={`fa-solid ${item.icon}`}
+                style={{
+                  fontSize: '1.08rem',
+                  width: '20px',
+                  textAlign: 'center',
+                  color: isActive ? '#ef4444' : (item.iconColor || 'inherit'),
+                  transition: 'color 0.2s ease'
+                }}
+              ></i>
+              <span style={{ marginLeft: '10px', display: collapsed ? 'none' : 'inline', fontWeight: item.bold ? 'bold' : undefined }}>
+                {item.label}
+              </span>
+            </motion.div>
+          );
+        })}
       </div>
 
       {/* Footer del Sidebar con perfil y controles */}
-      <div className="sidebar-footer" style={{ borderTop: '1px solid var(--border-color)', paddingTop: '15px' }}>
+      <div className="sidebar-footer" style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '15px' }}>
 
         {/* Botón exclusivo para Usuario Mixto (Admin/Supervisor + Técnico de Campo) */}
         {tecnicoAsociado && (
@@ -441,30 +430,30 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
           </div>
         )}
 
-        <div className="profile-card" style={{ padding: '0 20px', display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <div className="profile-card" style={{ padding: collapsed ? '10px' : '10px 14px', display: 'flex', alignItems: 'center', gap: '12px' }}>
           <div className="profile-avatar">
             {name.charAt(0).toUpperCase()}
           </div>
           {!collapsed && (
             <div className="profile-info">
-              <div className="profile-role" style={{ fontSize: '0.72rem', textTransform: 'uppercase', color: 'var(--sidebar-text)', fontWeight: '700' }}>
+              <div className="profile-role" style={{ fontSize: '0.7rem', textTransform: 'uppercase', color: '#a1a1aa', fontWeight: '700' }}>
                 {role} Activo
               </div>
-              <div className="profile-name" style={{ fontSize: '0.9rem', fontWeight: '700', color: 'var(--text-main)' }}>
+              <div className="profile-name" style={{ fontSize: '0.88rem', fontWeight: '700', color: '#ffffff' }}>
                 {name}
               </div>
             </div>
           )}
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '15px 20px 0 20px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '12px 16px 0 16px' }}>
           <button
             onClick={() => setDarkMode(!darkMode)}
             className="theme-btn"
             title="Alternar Modo Oscuro"
-            style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: collapsed ? 'center' : 'flex-start', gap: '10px', border: 'none', background: 'none', cursor: 'pointer', color: 'var(--sidebar-text)', padding: '8px 10px', borderRadius: '8px', transition: 'all 0.2s' }}
+            style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: collapsed ? 'center' : 'flex-start', gap: '10px', border: 'none', background: 'none', cursor: 'pointer', color: '#cbd5e1', padding: '8px 10px', borderRadius: '8px', transition: 'all 0.2s' }}
           >
-            <i className={`fa-solid ${darkMode ? 'fa-sun' : 'fa-moon'}`} style={{ width: '20px' }}></i>
+            <i className={`fa-solid ${darkMode ? 'fa-sun' : 'fa-moon'}`} style={{ width: '20px', color: darkMode ? '#fbbf24' : '#cbd5e1' }}></i>
             {!collapsed && <span>{darkMode ? 'Modo Claro' : 'Modo Oscuro'}</span>}
           </button>
 
@@ -472,7 +461,7 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
             onClick={onLogout}
             className="logout-link"
             title="Cerrar Sesión"
-            style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: collapsed ? 'center' : 'flex-start', gap: '10px', border: 'none', background: 'none', cursor: 'pointer', color: 'var(--primary)', padding: '8px 10px', borderRadius: '8px', transition: 'all 0.2s' }}
+            style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: collapsed ? 'center' : 'flex-start', gap: '10px', border: 'none', background: 'none', cursor: 'pointer', color: '#f87171', padding: '8px 10px', borderRadius: '8px', transition: 'all 0.2s' }}
           >
             <i className="fa-solid fa-right-from-bracket" style={{ width: '20px' }}></i>
             {!collapsed && <span>Cerrar Sesión</span>}
@@ -480,8 +469,8 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
         </div>
 
         {!collapsed && (
-          <div style={{ marginTop: '10px', padding: '10px 0 0 0', borderTop: '1px solid var(--border-color)', textAlign: 'center', fontSize: '0.72rem', color: 'var(--sidebar-text)', opacity: 0.7, fontWeight: 600, display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'center', justifyContent: 'center' }}>
-            <span><i className="fa-solid fa-bolt" style={{ color: '#3b82f6' }}></i> Powered by Atlas</span>
+          <div style={{ marginTop: '10px', padding: '10px 0 0 0', borderTop: '1px solid rgba(255,255,255,0.08)', textAlign: 'center', fontSize: '0.72rem', color: '#a1a1aa', opacity: 0.85, fontWeight: 600, display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'center', justifyContent: 'center' }}>
+            <span><i className="fa-solid fa-bolt" style={{ color: '#ef4444' }}></i> Powered by Atlas</span>
             <span style={{ fontSize: '0.65rem', opacity: 0.7 }}><i className="fa-solid fa-code-branch"></i> Versión React v1.0</span>
           </div>
         )}

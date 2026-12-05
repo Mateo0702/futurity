@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { MotionConfig } from 'framer-motion';
 import Login from './components/Login';
 import Sidebar from './components/Sidebar';
 import AtencionesTab from './components/AtencionesTab';
@@ -210,46 +211,55 @@ function App() {
     setActiveTab('visitas');
   };
 
-  if (!initialized) {
-    return (
-      <div style={styles.loading}>
-        <div>Cargando sesión...</div>
-      </div>
-    );
-  }
+  const renderRootView = () => {
+    if (!initialized) {
+      return (
+        <div style={styles.loading}>
+          <div>Cargando sesión...</div>
+        </div>
+      );
+    }
 
-  // Handle Public Report without demanding login
-  if (activeTab === 'publico-cuadro-mando') {
-    return <PublicoCuadroMando fecha={initialFechaFromUrl} token={publicTokenFromUrl} />;
-  }
+    // Handle Public Report without demanding login
+    if (activeTab === 'publico-cuadro-mando') {
+      return <PublicoCuadroMando fecha={initialFechaFromUrl} token={publicTokenFromUrl} />;
+    }
 
-  // Handle Client Satisfaction Survey without demanding login
-  if (activeTab === 'encuesta-cliente') {
-    return <EncuestaCliente token={publicTokenFromUrl} />;
-  }
+    // Handle Client Satisfaction Survey without demanding login
+    if (activeTab === 'encuesta-cliente') {
+      return <EncuestaCliente token={publicTokenFromUrl} />;
+    }
 
-  // Handle Descargar App Landing without demanding login
-  if (activeTab === 'descargar-app') {
-    return <DescargarApp />;
-  }
+    // Handle Descargar App Landing without demanding login
+    if (activeTab === 'descargar-app') {
+      return <DescargarApp />;
+    }
 
-  // Handle Client Signature without demanding login
-  if (activeTab === 'firma-remota') {
-    return <FirmaRemota token={publicTokenFromUrl} />;
-  }
+    // Handle Client Signature without demanding login
+    if (activeTab === 'firma-remota') {
+      return <FirmaRemota token={publicTokenFromUrl} />;
+    }
 
-  // Handle Client Live Tracking without demanding login
-  if (activeTab === 'seguimiento-cliente') {
-    return <SeguimientoCliente token={publicTokenFromUrl} />;
-  }
+    // Handle Client Live Tracking without demanding login
+    if (activeTab === 'seguimiento-cliente') {
+      return <SeguimientoCliente token={publicTokenFromUrl} />;
+    }
 
-  // Handle Technician Panel directly without demanding admin login
-  if (activeTab === 'tecnico-panel' && token && user) {
-    return (
-      <div className="tecnico-panel-wrapper">
-        <TecnicoPanel token={token} user={user} tecnicoNombreParam={tecnicoNombre} onLogout={handleLogout} />
-      </div>
-    );
+    // Handle Technician Panel directly without demanding admin login
+    if (activeTab === 'tecnico-panel' && token && user) {
+      return (
+        <div className="tecnico-panel-wrapper">
+          <TecnicoPanel token={token} user={user} tecnicoNombreParam={tecnicoNombre} onLogout={handleLogout} />
+        </div>
+      );
+    }
+
+    return null;
+  };
+
+  const rootOverride = renderRootView();
+  if (rootOverride) {
+    return <MotionConfig reducedMotion="user">{rootOverride}</MotionConfig>;
   }
 
   const handleNavigateToRegistroVisitas = (data) => {
@@ -324,7 +334,7 @@ function App() {
   };
 
   return (
-    <>
+    <MotionConfig reducedMotion="user">
       <ToastContainer />
       {token && user && ((user.rol === 'TECNICO' || user.role === 'TECNICO' || user.user_role === 'TECNICO') || activeTab === 'tecnico-panel') ? (
         <div className="tecnico-panel-wrapper">
@@ -358,7 +368,7 @@ function App() {
       ) : (
         <Login onLoginSuccess={handleLoginSuccess} />
       )}
-    </>
+    </MotionConfig>
   );
 }
 

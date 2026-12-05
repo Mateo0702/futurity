@@ -6982,12 +6982,21 @@ def api_admin_calidad_visitas_lista():
     if user_role not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
         return jsonify({"status": "error", "message": "No tienes privilegios para ver datos de control de calidad."}), 403
 
-    fecha_inicio = request.args.get('fecha_inicio', '')
-    fecha_fin = request.args.get('fecha_fin', '')
+    fecha_inicio = request.args.get('fecha_inicio', '').strip()
+    fecha_fin = request.args.get('fecha_fin', '').strip()
     tecnico = request.args.get('tecnico', 'TODOS')
     estado_contacto = request.args.get('estado_contacto', 'TODOS')
     solicito_nueva = request.args.get('solicito_nueva_visita', 'TODOS')
     search = request.args.get('search', '').strip()
+
+    try:
+        page = max(1, int(request.args.get('page', 1)))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        per_page = min(300, max(1, int(request.args.get('per_page', 100))))
+    except (TypeError, ValueError):
+        per_page = 100
 
     if not fecha_inicio:
         # Por defecto ayer
@@ -6996,10 +7005,86 @@ def api_admin_calidad_visitas_lista():
     if not fecha_fin:
         fecha_fin = fecha_inicio
 
+    try:
+        d_ini = datetime.strptime(fecha_inicio, '%Y-%m-%d').date()
+        d_fin = datetime.strptime(fecha_fin, '%Y-%m-%d').date()
+    except ValueError:
+        return jsonify({"status": "error", "message": "Formato de fecha inválido (use YYYY-MM-DD)."}), 400
+
+    if d_ini.year < 2000 or d_ini.year > 2100 or d_fin.year < 2000 or d_fin.year > 2100:
+        return jsonify({"status": "error", "message": "El año de consulta debe estar entre 2000 y 2100."}), 400
+
+    if d_ini > d_fin:
+        d_ini, d_fin = d_fin, d_ini
+        fecha_inicio = d_ini.strftime('%Y-%m-%d')
+        fecha_fin = d_fin.strftime('%Y-%m-%d')
+
     conn = get_db_connection()
     cur = conn.cursor(dictionary=True)
     try:
-        query = """
+        base_from = """
+            FROM visitas_tecnicas v
+            LEFT JOIN auditoria_calidad_visitas aud ON v.id_visita = aud.id_visita
+        """
+        where_sql = """
+            WHERE v.estado = 'FINALIZADA'
+              AND v.fecha_programada BETWEEN %s AND %s
+        """
+        params = [fecha_inicio, fecha_fin]
+
+        if tecnico and tecnico != 'TODOS':
+            where_sql += " AND (v.tecnico_principal = %s OR v.tecnico_apoyo = %s)"
+            params.extend([tecnico, tecnico])
+
+        if estado_contacto and estado_contacto != 'TODOS':
+            if estado_contacto == 'PENDIENTE':
+                where_sql += " AND (aud.estado_contacto = 'PENDIENTE' OR aud.id_auditoria IS NULL)"
+            else:
+                where_sql += " AND aud.estado_contacto = %s"
+                params.append(estado_contacto)
+
+        if solicito_nueva and solicito_nueva != 'TODOS':
+            where_sql += " AND aud.solicito_nueva_visita = %s"
+            params.append(solicito_nueva)
+
+        if search:
+            where_sql += " AND (v.cliente LIKE %s OR v.contrato LIKE %s OR v.id_visita LIKE %s OR v.telefonos LIKE %s)"
+            like_s = f"%{search}%"
+            params.extend([like_s, like_s, like_s, like_s])
+
+        # KPIs agregados sobre TODO el período filtrado (sin traer miles de filas a Python)
+        kpi_query = f"""
+            SELECT
+                COUNT(*) AS total_visitas,
+                SUM(CASE WHEN aud.estado_contacto = 'CONTESTO' THEN 1 ELSE 0 END) AS total_auditadas,
+                SUM(CASE WHEN COALESCE(aud.estado_contacto, 'PENDIENTE') = 'PENDIENTE' THEN 1 ELSE 0 END) AS total_pendientes,
+                SUM(CASE WHEN aud.estado_contacto IN ('NO_CONTESTA', 'VOLVER_A_LLAMAR') THEN 1 ELSE 0 END) AS total_no_contesta,
+                SUM(CASE WHEN COALESCE(aud.solicito_nueva_visita, 'NO') = 'SI' THEN 1 ELSE 0 END) AS total_nueva_visita,
+                SUM(CASE WHEN aud.estado_contacto = 'CONTESTO' AND aud.promedio_total IS NOT NULL THEN aud.promedio_total ELSE 0 END) AS suma_promedios,
+                SUM(CASE WHEN aud.estado_contacto = 'CONTESTO' AND aud.promedio_total IS NOT NULL THEN 1 ELSE 0 END) AS conteo_promedios
+            {base_from}
+            {where_sql}
+        """
+        cur.execute(kpi_query, params)
+        kpi_row = cur.fetchone() or {}
+
+        total_visitas = int(kpi_row.get('total_visitas') or 0)
+        total_auditadas = int(kpi_row.get('total_auditadas') or 0)
+        total_pendientes = int(kpi_row.get('total_pendientes') or 0)
+        total_no_contesta = int(kpi_row.get('total_no_contesta') or 0)
+        total_nueva_visita = int(kpi_row.get('total_nueva_visita') or 0)
+        suma_promedios = float(kpi_row.get('suma_promedios') or 0.0)
+        conteo_promedios = int(kpi_row.get('conteo_promedios') or 0)
+
+        promedio_general = round(suma_promedios / conteo_promedios, 2) if conteo_promedios > 0 else 0.0
+        pct_auditadas = round((total_auditadas / total_visitas) * 100, 1) if total_visitas > 0 else 0.0
+
+        total_pages = max(1, (total_visitas + per_page - 1) // per_page)
+        if page > total_pages:
+            page = total_pages
+        offset = (page - 1) * per_page
+
+        query = f"""
             SELECT 
                 v.id_visita, v.contrato, v.cliente, v.telefonos, v.sector, v.direccion,
                 v.servicio, v.producto, v.es_instalacion,
@@ -7024,47 +7109,14 @@ def api_admin_calidad_visitas_lista():
                 COALESCE(aud.instalo_grilla_canales, 'NA') as instalo_grilla_canales,
                 aud.promedio_total, aud.sugerencia_cliente, aud.observaciones,
                 aud.fecha_gestion, aud.auditor_gestion
-            FROM visitas_tecnicas v
+            {base_from}
             LEFT JOIN tecnicos t ON v.tecnico_principal = t.nombre
-            LEFT JOIN auditoria_calidad_visitas aud ON v.id_visita = aud.id_visita
-            WHERE v.estado = 'FINALIZADA'
-              AND v.fecha_programada BETWEEN %s AND %s
+            {where_sql}
+            ORDER BY v.fecha_programada DESC, v.id_visita DESC
+            LIMIT %s OFFSET %s
         """
-        params = [fecha_inicio, fecha_fin]
-
-        if tecnico and tecnico != 'TODOS':
-            query += " AND (v.tecnico_principal = %s OR v.tecnico_apoyo = %s)"
-            params.extend([tecnico, tecnico])
-
-        if estado_contacto and estado_contacto != 'TODOS':
-            if estado_contacto == 'PENDIENTE':
-                query += " AND (aud.estado_contacto = 'PENDIENTE' OR aud.id_auditoria IS NULL)"
-            else:
-                query += " AND aud.estado_contacto = %s"
-                params.append(estado_contacto)
-
-        if solicito_nueva and solicito_nueva != 'TODOS':
-            query += " AND aud.solicito_nueva_visita = %s"
-            params.append(solicito_nueva)
-
-        if search:
-            query += " AND (v.cliente LIKE %s OR v.contrato LIKE %s OR v.id_visita LIKE %s OR v.telefonos LIKE %s)"
-            like_s = f"%{search}%"
-            params.extend([like_s, like_s, like_s, like_s])
-
-        query += " ORDER BY v.fecha_programada DESC, v.id_visita DESC"
-
-        cur.execute(query, params)
+        cur.execute(query, params + [per_page, offset])
         visitas = cur.fetchall()
-
-        # KPIs
-        total_visitas = len(visitas)
-        total_auditadas = 0
-        total_pendientes = 0
-        total_no_contesta = 0
-        total_nueva_visita = 0
-        suma_promedios = 0.0
-        conteo_promedios = 0
 
         for v in visitas:
             if v.get('fecha_visita'):
@@ -7078,23 +7130,6 @@ def api_admin_calidad_visitas_lista():
             if v.get('promedio_total') is not None:
                 v['promedio_total'] = float(v['promedio_total'])
 
-            est = v.get('estado_contacto')
-            if est == 'CONTESTO':
-                total_auditadas += 1
-                if v.get('promedio_total') is not None:
-                    suma_promedios += float(v['promedio_total'])
-                    conteo_promedios += 1
-            elif est in ['NO_CONTESTA', 'VOLVER_A_LLAMAR']:
-                total_no_contesta += 1
-            elif est == 'PENDIENTE':
-                total_pendientes += 1
-
-            if v.get('solicito_nueva_visita') == 'SI':
-                total_nueva_visita += 1
-
-        promedio_general = round(suma_promedios / conteo_promedios, 2) if conteo_promedios > 0 else 0.0
-        pct_auditadas = round((total_auditadas / total_visitas) * 100, 1) if total_visitas > 0 else 0.0
-
         # Tecnicos para selector
         cur.execute("SELECT DISTINCT nombre FROM tecnicos WHERE activo = 1 ORDER BY nombre ASC")
         tecnicos = [t['nombre'] for t in cur.fetchall()]
@@ -7104,6 +7139,12 @@ def api_admin_calidad_visitas_lista():
             "fecha_inicio": fecha_inicio,
             "fecha_fin": fecha_fin,
             "tecnicos": tecnicos,
+            "paginacion": {
+                "page": page,
+                "per_page": per_page,
+                "total": total_visitas,
+                "total_pages": total_pages
+            },
             "totales": {
                 "total_visitas": total_visitas,
                 "total_auditadas": total_auditadas,

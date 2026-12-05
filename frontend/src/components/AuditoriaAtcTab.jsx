@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { GlassStatsCard } from './ui/MotionPrimitives';
 
 export default function AuditoriaAtcTab({ token, user }) {
   const getTodayLocal = (d = new Date()) => {
@@ -333,7 +335,7 @@ export default function AuditoriaAtcTab({ token, user }) {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px', marginBottom: '24px' }}>
         
         {/* Tarjeta 1: Contactabilidad */}
-        <div style={{ background: 'var(--card-bg, #ffffff)', borderRadius: '14px', padding: '18px', border: '1px solid var(--border-color, #e2e8f0)', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
+        <GlassStatsCard delay={0} style={{ display: 'block', borderRadius: '14px', padding: '18px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
             <span style={{ fontSize: '14px', fontWeight: 'bold', color: 'var(--text-main, #1e293b)' }}>📊 Contactabilidad del Día</span>
             <span style={{ fontSize: '20px', fontWeight: '900', color: '#10b981' }}>{contact.pct_contestaron || 0}%</span>
@@ -375,10 +377,10 @@ export default function AuditoriaAtcTab({ token, user }) {
               </div>
             </div>
           </div>
-        </div>
+        </GlassStatsCard>
 
         {/* Tarjeta 2: Promedio General y Preguntas */}
-        <div style={{ background: 'var(--card-bg, #ffffff)', borderRadius: '14px', padding: '18px', border: '1px solid var(--border-color, #e2e8f0)', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
+        <GlassStatsCard delay={0.05} style={{ display: 'block', borderRadius: '14px', padding: '18px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
             <span style={{ fontSize: '14px', fontWeight: 'bold', color: 'var(--text-main, #1e293b)' }}>⭐ Promedios por Pregunta</span>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px' }}>
@@ -404,15 +406,20 @@ export default function AuditoriaAtcTab({ token, user }) {
                   <span style={{ fontWeight: 'bold', color: getBadgeColor(p.val) }}>{p.val ? p.val.toFixed(2) : '0.00'}</span>
                 </div>
                 <div style={{ width: '100%', height: '5px', borderRadius: '3px', background: 'var(--border-color, #e2e8f0)', overflow: 'hidden' }}>
-                  <div style={{ width: `${(p.val || 0) * 10}%`, height: '100%', background: getBadgeColor(p.val), borderRadius: '3px' }}></div>
+                  <motion.div
+                    initial={{ width: 0 }}
+                    animate={{ width: `${(p.val || 0) * 10}%` }}
+                    transition={{ duration: 0.5, delay: 0.08 + idx * 0.03, ease: [0.22, 1, 0.36, 1] }}
+                    style={{ height: '100%', background: getBadgeColor(p.val), borderRadius: '3px' }}
+                  />
                 </div>
               </div>
             ))}
           </div>
-        </div>
+        </GlassStatsCard>
 
         {/* Tarjeta 3: Calificación por Asesor Evaluado */}
-        <div style={{ background: 'var(--card-bg, #ffffff)', borderRadius: '14px', padding: '18px', border: '1px solid var(--border-color, #e2e8f0)', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
+        <GlassStatsCard delay={0.1} style={{ display: 'block', borderRadius: '14px', padding: '18px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
             <span style={{ fontSize: '14px', fontWeight: 'bold', color: 'var(--text-main, #1e293b)' }}>🏆 Promedio por Asesor Evaluado</span>
             <span style={{ fontSize: '11px', color: 'var(--text-muted, #64748b)' }}>{asesores.length} asesores</span>
@@ -445,7 +452,7 @@ export default function AuditoriaAtcTab({ token, user }) {
               ))
             )}
           </div>
-        </div>
+        </GlassStatsCard>
 
       </div>
 
@@ -770,9 +777,22 @@ export default function AuditoriaAtcTab({ token, user }) {
       </div>
 
       {/* MODAL DE ENCUESTA Y CALIFICACIÓN */}
-      {showModal && ticketActivo && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '15px' }}>
-          <div style={{ background: 'var(--card-bg, #ffffff)', borderRadius: '16px', maxWidth: '680px', width: '100%', maxHeight: '92vh', overflowY: 'auto', padding: '24px', boxShadow: '0 20px 25px -5px rgba(0,0,0,0.3)', border: '1px solid var(--border-color, #e2e8f0)' }}>
+      <AnimatePresence>
+        {showModal && ticketActivo && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '15px' }}
+          >
+            <motion.div
+              initial={{ scale: 0.96, opacity: 0, y: 12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.96, opacity: 0, y: 12 }}
+              transition={{ duration: 0.2 }}
+              style={{ background: 'var(--card-bg, #ffffff)', borderRadius: '16px', maxWidth: '680px', width: '100%', maxHeight: '92vh', overflowY: 'auto', padding: '24px', boxShadow: '0 20px 25px -5px rgba(0,0,0,0.3)', border: '1px solid var(--border-color, #e2e8f0)' }}
+            >
             
             {/* Header Modal */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid var(--border-color, #e2e8f0)', paddingBottom: '14px', marginBottom: '16px' }}>
@@ -1055,9 +1075,10 @@ export default function AuditoriaAtcTab({ token, user }) {
               </div>
             </form>
 
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

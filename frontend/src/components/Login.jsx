@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { SmoothPanel } from './ui/MotionPrimitives';
 
 function Login({ onLoginSuccess }) {
   const [email, setEmail] = useState('');
@@ -141,7 +143,7 @@ function Login({ onLoginSuccess }) {
           fontFamily: 'Outfit, system-ui'
         }}
       >
-        <div style={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '24px', maxWidth: '460px', width: '100%', flexDirection: 'column', padding: '32px 28px', boxShadow: '0 20px 50px rgba(0,0,0,0.6)', boxSizing: 'border-box' }}>
+        <SmoothPanel style={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '24px', maxWidth: '460px', width: '100%', flexDirection: 'column', padding: '32px 28px', boxShadow: '0 20px 50px rgba(0,0,0,0.6)', boxSizing: 'border-box' }}>
           <div style={{ textAlign: 'center', marginBottom: '20px' }}>
             <img src="/img/logo_futurity.png" alt="Futurity Logo" style={{ height: '48px', objectFit: 'contain', marginBottom: '12px' }} />
             <h2 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 900, color: '#f8fafc' }}>Seguridad Futurity</h2>
@@ -248,26 +250,40 @@ function Login({ onLoginSuccess }) {
           <div style={{ textAlign: 'center', marginTop: '24px', paddingTop: '15px', borderTop: '1px solid #334155', fontSize: '0.75rem', color: '#64748b', fontWeight: 600 }}>
             Futurity Portal • Potenciado por Atlas
           </div>
-        </div>
+        </SmoothPanel>
       </div>
     );
   }
 
   return (
     <div className="login-page">
-      <div className="login-split-card">
+      <motion.div
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+        className="login-split-card"
+      >
         {/* Panel Izquierdo: Visual & Características */}
         <div className="login-split-left">
           <div className="login-left-content">
             {/* Badge de Plataforma */}
-            <div className="login-badge-core">
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3, delay: 0.08 }}
+              className="login-badge-core"
+            >
               <i className="fa-solid fa-atom" style={{ color: '#38bdf8' }}></i>
               <span>Atlas Platform</span>
-            </div>
+            </motion.div>
 
             {/* Marco Redondo Elegante (Atlas Pod) */}
             <div className="login-pod-container">
-              <div className="login-pod-halo"></div>
+              <motion.div
+                animate={{ scale: [1, 1.08, 1], opacity: [0.55, 0.9, 0.55] }}
+                transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut' }}
+                className="login-pod-halo"
+              />
               <div className="login-pod-ring">
                 <div className="login-pod-inner">
                   <img
@@ -289,7 +305,7 @@ function Login({ onLoginSuccess }) {
 
           {/* Características del sistema al pie */}
           <div className="login-features-grid">
-            <div className="login-feature-item">
+            <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.14 }} className="login-feature-item">
               <div className="login-feature-icon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
@@ -297,8 +313,8 @@ function Login({ onLoginSuccess }) {
               </div>
               <div className="login-feature-title">Seguro</div>
               <div className="login-feature-desc">Datos protegidos</div>
-            </div>
-            <div className="login-feature-item">
+            </motion.div>
+            <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.2 }} className="login-feature-item">
               <div className="login-feature-icon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
@@ -306,8 +322,8 @@ function Login({ onLoginSuccess }) {
               </div>
               <div className="login-feature-title">Rápido</div>
               <div className="login-feature-desc">Acceso en segundos</div>
-            </div>
-            <div className="login-feature-item">
+            </motion.div>
+            <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.26 }} className="login-feature-item">
               <div className="login-feature-icon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
@@ -316,7 +332,7 @@ function Login({ onLoginSuccess }) {
               </div>
               <div className="login-feature-title">Móvil</div>
               <div className="login-feature-desc">Panel de Técnicos</div>
-            </div>
+            </motion.div>
           </div>
         </div>
 
@@ -335,11 +351,20 @@ function Login({ onLoginSuccess }) {
           </div>
 
           <div>
-            {error && (
-              <div className="login-alert login-alert-error" style={{ marginBottom: '20px', padding: '12px 16px', borderRadius: '12px', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid #ef4444', color: '#dc2626', fontSize: '0.85rem', fontWeight: 600 }}>
-                <i className="fa-solid fa-triangle-exclamation" style={{ marginRight: '8px' }}></i> {error}
-              </div>
-            )}
+            <AnimatePresence>
+              {error && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.18 }}
+                  className="login-alert login-alert-error"
+                  style={{ marginBottom: '20px', padding: '12px 16px', borderRadius: '12px', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid #ef4444', color: '#dc2626', fontSize: '0.85rem', fontWeight: 600 }}
+                >
+                  <i className="fa-solid fa-triangle-exclamation" style={{ marginRight: '8px' }}></i> {error}
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             <form onSubmit={handleSubmit}>
               <div className="login-form-group">
@@ -404,8 +429,9 @@ function Login({ onLoginSuccess }) {
                 </div>
               </div>
 
-              <button
+              <motion.button
                 type="submit"
+                whileTap={loading ? undefined : { scale: 0.98 }}
                 disabled={loading}
                 className="login-btn"
                 style={{ width: '100%', padding: '14px', borderRadius: '12px', background: 'var(--primary)', color: 'white', border: 'none', fontWeight: 800, fontSize: '0.95rem', cursor: loading ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', boxShadow: '0 4px 12px rgba(225, 29, 72, 0.3)' }}
@@ -415,7 +441,7 @@ function Login({ onLoginSuccess }) {
                   <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
                   <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
                 </svg>
-              </button>
+              </motion.button>
             </form>
           </div>
 
@@ -434,7 +460,7 @@ function Login({ onLoginSuccess }) {
             <span style={{ fontSize: '0.65rem', opacity: 0.7 }}>Futurity Portal • React SPA v2.0</span>
           </div>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 }

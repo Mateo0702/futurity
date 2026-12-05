@@ -1,4 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { GlassStatsCard } from './ui/MotionPrimitives';
 
 export default function AuditoriaVisitasTab({ token }) {
   const getTodayStr = (d = new Date()) => {
@@ -36,6 +38,20 @@ export default function AuditoriaVisitasTab({ token }) {
   });
 
   const [visitas, setVisitas] = useState([]);
+  const [page, setPage] = useState(1);
+  const [paginacion, setPaginacion] = useState({
+    page: 1,
+    per_page: 100,
+    total: 0,
+    total_pages: 1
+  });
+  const abortCtrlRef = useRef(null);
+
+  const isValidCompleteDate = (str) => {
+    if (!str || !/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
+    const year = Number(str.slice(0, 4));
+    return year >= 2020 && year <= 2100;
+  };
 
   // Modal de Auditoría
   const [modalVisita, setModalVisita] = useState(null);
@@ -70,7 +86,18 @@ export default function AuditoriaVisitasTab({ token }) {
 
   const getToken = () => token || localStorage.getItem('token') || localStorage.getItem('session_token') || '';
 
-  const cargarDatos = async () => {
+  const cargarDatos = async (targetPage = page) => {
+    const safePage = typeof targetPage === 'number' && targetPage >= 1 ? targetPage : 1;
+    if (!isValidCompleteDate(fechaInicio) || !isValidCompleteDate(fechaFin)) {
+      return;
+    }
+
+    if (abortCtrlRef.current) {
+      abortCtrlRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortCtrlRef.current = controller;
+
     setLoading(true);
     setError('');
     try {
@@ -78,18 +105,31 @@ export default function AuditoriaVisitasTab({ token }) {
       const params = new URLSearchParams();
       params.append('fecha_inicio', fechaInicio);
       params.append('fecha_fin', fechaFin);
+      params.append('page', String(safePage));
+      params.append('per_page', '100');
       if (tecnico !== 'TODOS') params.append('tecnico', tecnico);
       if (estadoContacto !== 'TODOS') params.append('estado_contacto', estadoContacto);
       if (solicitoNueva !== 'TODOS') params.append('solicito_nueva_visita', solicitoNueva);
       if (search.trim()) params.append('search', search.trim());
 
       const res = await fetch(`/api/admin/calidad_visitas/lista?${params.toString()}`, {
-        headers: { 'Authorization': `Bearer ${authToken}` }
+        headers: { 'Authorization': `Bearer ${authToken}` },
+        signal: controller.signal
       });
       const data = await res.json();
+      if (controller.signal.aborted) return;
+
       if (data?.status === 'ok') {
-        setVisitas(data.visitas || []);
+        const lista = data.visitas || [];
+        setVisitas(lista);
         setTotales(data.totales || {});
+        if (data.paginacion) {
+          setPaginacion(data.paginacion);
+          setPage(data.paginacion.page || safePage);
+        } else {
+          setPaginacion({ page: 1, per_page: 100, total: lista.length, total_pages: 1 });
+          setPage(1);
+        }
         if (data.tecnicos && data.tecnicos.length > 0) {
           setTecnicosLista(data.tecnicos);
         }
@@ -97,16 +137,34 @@ export default function AuditoriaVisitasTab({ token }) {
         setError(data?.message || 'Error al consultar auditorías de visitas.');
       }
     } catch (e) {
+      if (e?.name === 'AbortError') return;
       console.error("Error cargando auditorias:", e);
       setError('Error de conexión al cargar datos de auditoría.');
     } finally {
-      setLoading(false);
+      if (abortCtrlRef.current === controller) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    cargarDatos();
-  }, [fechaInicio, fechaFin, tecnico, estadoContacto, solicitoNueva]);
+    if (!isValidCompleteDate(fechaInicio) || !isValidCompleteDate(fechaFin)) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setPage(1);
+      cargarDatos(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [fechaInicio, fechaFin, tecnico, estadoContacto, solicitoNueva, search]);
+
+  useEffect(() => {
+    return () => {
+      if (abortCtrlRef.current) {
+        abortCtrlRef.current.abort();
+      }
+    };
+  }, []);
 
   const handleQuickDate = (tipo) => {
     if (tipo === 'ayer') {
@@ -506,7 +564,7 @@ export default function AuditoriaVisitasTab({ token }) {
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
           <button
             type="button"
-            onClick={cargarDatos}
+            onClick={() => cargarDatos(page)}
             style={{
               padding: '9px 16px',
               borderRadius: '12px',
@@ -567,6 +625,8 @@ export default function AuditoriaVisitasTab({ token }) {
           </label>
           <input
             type="date"
+            min="2020-01-01"
+            max="2100-12-31"
             value={fechaInicio}
             onChange={(e) => setFechaInicio(e.target.value)}
             style={{
@@ -584,6 +644,8 @@ export default function AuditoriaVisitasTab({ token }) {
           </label>
           <input
             type="date"
+            min="2020-01-01"
+            max="2100-12-31"
             value={fechaFin}
             onChange={(e) => setFechaFin(e.target.value)}
             style={{
@@ -718,7 +780,7 @@ export default function AuditoriaVisitasTab({ token }) {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && cargarDatos()}
+            onKeyDown={(e) => e.key === 'Enter' && cargarDatos(1)}
             placeholder="Buscar Cliente, Contrato, #VT..."
             style={{
               padding: '8px 12px',
@@ -734,9 +796,37 @@ export default function AuditoriaVisitasTab({ token }) {
         </div>
       </div>
 
+      {(!isValidCompleteDate(fechaInicio) || !isValidCompleteDate(fechaFin)) && (
+        <div style={{
+          padding: '10px 16px',
+          borderRadius: '12px',
+          background: 'rgba(245, 158, 11, 0.12)',
+          border: '1px solid rgba(245, 158, 11, 0.35)',
+          color: '#f59e0b',
+          fontSize: '0.82rem',
+          fontWeight: 800
+        }}>
+          ⏳ Completa una fecha válida (año entre 2020 y 2100) para consultar las visitas.
+        </div>
+      )}
+
+      {error && (
+        <div style={{
+          padding: '12px 16px',
+          borderRadius: '12px',
+          background: 'rgba(239, 68, 68, 0.12)',
+          border: '1px solid rgba(239, 68, 68, 0.35)',
+          color: '#ef4444',
+          fontSize: '0.84rem',
+          fontWeight: 800
+        }}>
+          ⚠️ {error}
+        </div>
+      )}
+
       {/* TARJETAS KPI */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px' }}>
-        <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', padding: '16px 20px', borderRadius: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', boxShadow: 'var(--shadow-sm)' }}>
+        <GlassStatsCard delay={0} style={{ padding: '16px 20px', borderRadius: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <p style={{ margin: 0, fontSize: '0.74rem', fontWeight: 800, color: 'var(--sidebar-text)', textTransform: 'uppercase' }}>Visitas del Período</p>
             <p style={{ margin: '4px 0 0 0', fontSize: '1.7rem', fontWeight: 900, color: 'var(--text-main)' }}>
@@ -746,9 +836,9 @@ export default function AuditoriaVisitasTab({ token }) {
           <div style={{ width: '42px', height: '42px', borderRadius: '12px', background: 'rgba(56, 189, 248, 0.12)', color: '#38bdf8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.2rem' }}>
             <i className="fa-solid fa-calendar-check"></i>
           </div>
-        </div>
+        </GlassStatsCard>
 
-        <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', padding: '16px 20px', borderRadius: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', boxShadow: 'var(--shadow-sm)' }}>
+        <GlassStatsCard delay={0.05} style={{ padding: '16px 20px', borderRadius: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <p style={{ margin: 0, fontSize: '0.74rem', fontWeight: 800, color: 'var(--sidebar-text)', textTransform: 'uppercase' }}>Auditadas / Contacto</p>
             <p style={{ margin: '4px 0 0 0', fontSize: '1.7rem', fontWeight: 900, color: '#10b981' }}>
@@ -758,9 +848,9 @@ export default function AuditoriaVisitasTab({ token }) {
           <div style={{ width: '42px', height: '42px', borderRadius: '12px', background: 'rgba(16, 185, 129, 0.12)', color: '#10b981', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.2rem' }}>
             <i className="fa-solid fa-circle-check"></i>
           </div>
-        </div>
+        </GlassStatsCard>
 
-        <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', padding: '16px 20px', borderRadius: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', boxShadow: 'var(--shadow-sm)' }}>
+        <GlassStatsCard delay={0.1} style={{ padding: '16px 20px', borderRadius: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <p style={{ margin: 0, fontSize: '0.74rem', fontWeight: 800, color: 'var(--sidebar-text)', textTransform: 'uppercase' }}>Promedio Calidad</p>
             <p style={{ margin: '4px 0 0 0', fontSize: '1.7rem', fontWeight: 900, color: (totales.promedio_general || 0) >= 8 ? '#10b981' : (totales.promedio_general || 0) >= 6 ? '#f59e0b' : '#ef4444' }}>
@@ -770,9 +860,9 @@ export default function AuditoriaVisitasTab({ token }) {
           <div style={{ width: '42px', height: '42px', borderRadius: '12px', background: 'rgba(139, 92, 246, 0.12)', color: '#8b5cf6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.2rem' }}>
             <i className="fa-solid fa-star"></i>
           </div>
-        </div>
+        </GlassStatsCard>
 
-        <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', padding: '16px 20px', borderRadius: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', boxShadow: 'var(--shadow-sm)' }}>
+        <GlassStatsCard delay={0.15} style={{ padding: '16px 20px', borderRadius: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <p style={{ margin: 0, fontSize: '0.74rem', fontWeight: 800, color: 'var(--sidebar-text)', textTransform: 'uppercase' }}>Re-visitas Solicitadas</p>
             <p style={{ margin: '4px 0 0 0', fontSize: '1.7rem', fontWeight: 900, color: totales.total_nueva_visita > 0 ? '#ef4444' : '#10b981' }}>
@@ -782,7 +872,7 @@ export default function AuditoriaVisitasTab({ token }) {
           <div style={{ width: '42px', height: '42px', borderRadius: '12px', background: 'rgba(239, 68, 68, 0.12)', color: '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.2rem' }}>
             <i className="fa-solid fa-triangle-exclamation"></i>
           </div>
-        </div>
+        </GlassStatsCard>
       </div>
 
       {/* TABLA DE VISITAS PARA AUDITORÍA */}
@@ -795,8 +885,14 @@ export default function AuditoriaVisitasTab({ token }) {
         overflowX: 'auto'
       }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>
-          <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 900, color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <i className="fa-solid fa-list-ul" style={{ color: '#3b82f6' }}></i> Bandeja de Visitas a Auditar ({visitas.length})
+          <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 900, color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <i className="fa-solid fa-list-ul" style={{ color: '#3b82f6' }}></i>
+            Bandeja de Visitas a Auditar ({totales.total_visitas ?? visitas.length})
+            {paginacion.total_pages > 1 && (
+              <span style={{ fontSize: '0.76rem', color: 'var(--sidebar-text)', fontWeight: 700 }}>
+                (Mostrando {visitas.length} • Pág. {paginacion.page} de {paginacion.total_pages})
+              </span>
+            )}
           </h3>
           <span style={{ fontSize: '0.78rem', color: 'var(--sidebar-text)', fontWeight: 700 }}>
             Haz clic en "Auditar" para registrar la evaluación de calidad
@@ -957,33 +1053,100 @@ export default function AuditoriaVisitasTab({ token }) {
             </tbody>
           </table>
         )}
+
+        {!loading && paginacion.total_pages > 1 && (
+          <div style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '12px',
+            marginTop: '16px',
+            paddingTop: '14px',
+            borderTop: '1px solid var(--border-color)'
+          }}>
+            <span style={{ fontSize: '0.8rem', color: 'var(--sidebar-text)', fontWeight: 700 }}>
+              Página {paginacion.page} de {paginacion.total_pages} • {paginacion.total} registros en el período
+            </span>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <button
+                type="button"
+                disabled={paginacion.page <= 1}
+                onClick={() => cargarDatos(Math.max(1, paginacion.page - 1))}
+                style={{
+                  padding: '7px 14px',
+                  borderRadius: '10px',
+                  border: '1px solid var(--border-color)',
+                  background: paginacion.page <= 1 ? 'transparent' : 'var(--profile-bg)',
+                  color: paginacion.page <= 1 ? 'var(--sidebar-text)' : 'var(--text-main)',
+                  fontWeight: 800,
+                  fontSize: '0.8rem',
+                  cursor: paginacion.page <= 1 ? 'not-allowed' : 'pointer',
+                  opacity: paginacion.page <= 1 ? 0.5 : 1
+                }}
+              >
+                ← Anterior
+              </button>
+              <button
+                type="button"
+                disabled={paginacion.page >= paginacion.total_pages}
+                onClick={() => cargarDatos(Math.min(paginacion.total_pages, paginacion.page + 1))}
+                style={{
+                  padding: '7px 14px',
+                  borderRadius: '10px',
+                  border: '1px solid var(--border-color)',
+                  background: paginacion.page >= paginacion.total_pages ? 'transparent' : 'var(--profile-bg)',
+                  color: paginacion.page >= paginacion.total_pages ? 'var(--sidebar-text)' : 'var(--text-main)',
+                  fontWeight: 800,
+                  fontSize: '0.8rem',
+                  cursor: paginacion.page >= paginacion.total_pages ? 'not-allowed' : 'pointer',
+                  opacity: paginacion.page >= paginacion.total_pages ? 0.5 : 1
+                }}
+              >
+                Siguiente →
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* MODAL DE AUDITORÍA (FORMULARIO DE CARO) */}
-      {modalVisita && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          width: '100vw',
-          height: '100vh',
-          background: 'rgba(0, 0, 0, 0.75)',
-          backdropFilter: 'blur(5px)',
-          zIndex: 99999,
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          padding: '20px',
-          boxSizing: 'border-box'
-        }}>
-          <div style={{
-            background: 'var(--card-bg)',
-            border: '1px solid var(--border-color)',
-            borderRadius: '24px',
-            width: '100%',
-            maxWidth: '820px',
-            maxHeight: '90vh',
-            display: 'flex',
+      <AnimatePresence>
+        {modalVisita && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              width: '100vw',
+              height: '100vh',
+              background: 'rgba(0, 0, 0, 0.75)',
+              backdropFilter: 'blur(5px)',
+              zIndex: 99999,
+              display: 'flex',
+              justifyContent: 'center',
+              alignItems: 'center',
+              padding: '20px',
+              boxSizing: 'border-box'
+            }}
+          >
+            <motion.div
+              initial={{ scale: 0.96, opacity: 0, y: 12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.96, opacity: 0, y: 12 }}
+              transition={{ duration: 0.2 }}
+              style={{
+                background: 'var(--card-bg)',
+                border: '1px solid var(--border-color)',
+                borderRadius: '24px',
+                width: '100%',
+                maxWidth: '820px',
+                maxHeight: '90vh',
+                display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
             boxShadow: '0 20px 50px rgba(0,0,0,0.5)'
@@ -1455,9 +1618,10 @@ export default function AuditoriaVisitasTab({ token }) {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
     </div>
   );

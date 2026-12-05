@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { SmoothPanel } from './ui/MotionPrimitives';
 
 const ESCALA_LABELS = {
   1: { label: 'Muy Malo', color: '#ef4444', emoji: '😞' },
@@ -132,9 +134,13 @@ export default function EncuestaCliente({ token, embedded = false }) {
             const isSelected = valActual === num;
             const item = ESCALA_LABELS[num];
             return (
-              <button
+              <motion.button
                 key={num}
                 type="button"
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.92 }}
+                animate={isSelected ? { scale: 1.07 } : { scale: 1 }}
+                transition={{ duration: 0.14 }}
                 onClick={() => onChange(num)}
                 style={{
                   ...styles.ratingBtn,
@@ -142,23 +148,31 @@ export default function EncuestaCliente({ token, embedded = false }) {
                     backgroundColor: item.color,
                     borderColor: item.color,
                     color: '#ffffff',
-                    transform: 'scale(1.08)',
                     boxShadow: `0 4px 12px ${item.color}40`
                   } : {})
                 }}
               >
                 {num}
-              </button>
+              </motion.button>
             );
           })}
         </div>
         <div style={styles.ratingLabels}>
           <span style={{ color: '#ef4444' }}>1. Muy Malo ❌</span>
-          {valActual && (
-            <span style={{ fontWeight: 800, color: ESCALA_LABELS[valActual].color, fontSize: '0.78rem' }}>
-              {ESCALA_LABELS[valActual].emoji} {ESCALA_LABELS[valActual].label}
-            </span>
-          )}
+          <AnimatePresence mode="wait">
+            {valActual && (
+              <motion.span
+                key={valActual}
+                initial={{ opacity: 0, y: 3 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -3 }}
+                transition={{ duration: 0.14 }}
+                style={{ fontWeight: 800, color: ESCALA_LABELS[valActual].color, fontSize: '0.78rem' }}
+              >
+                {ESCALA_LABELS[valActual].emoji} {ESCALA_LABELS[valActual].label}
+              </motion.span>
+            )}
+          </AnimatePresence>
           <span style={{ color: '#10b981' }}>5. Muy Bueno ⭐</span>
         </div>
       </div>
@@ -170,7 +184,7 @@ export default function EncuestaCliente({ token, embedded = false }) {
       ...styles.bodyBg,
       ...(embedded ? {} : { backgroundColor: '#09090b', minHeight: '100vh' })
     }}>
-      <div style={styles.card}>
+      <SmoothPanel style={styles.card}>
         {!submitted ? (
           <div>
             {/* Header con Logo y Saludo Automatizado */}
@@ -223,7 +237,7 @@ export default function EncuestaCliente({ token, embedded = false }) {
               </div>
 
               {/* Pregunta 1 */}
-              <div style={styles.questionCard}>
+              <div style={{ ...styles.questionCard, borderColor: p1 ? 'rgba(220, 38, 38, 0.4)' : '#e4e4e7', transition: 'border-color 0.2s ease' }}>
                 <p style={styles.questionTitle}>
                   <strong>1.</strong> El trato o actitud del personal hacia el usuario. <span style={{ color: '#ef4444' }}>*</span>
                 </p>
@@ -231,7 +245,7 @@ export default function EncuestaCliente({ token, embedded = false }) {
               </div>
 
               {/* Pregunta 2 */}
-              <div style={styles.questionCard}>
+              <div style={{ ...styles.questionCard, borderColor: p2 ? 'rgba(220, 38, 38, 0.4)' : '#e4e4e7', transition: 'border-color 0.2s ease' }}>
                 <p style={styles.questionTitle}>
                   <strong>2.</strong> La paciencia para atender las quejas y sugerencias de los usuarios. <span style={{ color: '#ef4444' }}>*</span>
                 </p>
@@ -244,7 +258,7 @@ export default function EncuestaCliente({ token, embedded = false }) {
               </div>
 
               {/* Pregunta 3 */}
-              <div style={styles.questionCard}>
+              <div style={{ ...styles.questionCard, borderColor: p3 ? 'rgba(220, 38, 38, 0.4)' : '#e4e4e7', transition: 'border-color 0.2s ease' }}>
                 <p style={styles.questionTitle}>
                   <strong>3.</strong> La disponibilidad del personal para ayudarle a solucionar sus requerimientos. <span style={{ color: '#ef4444' }}>*</span>
                 </p>
@@ -257,7 +271,7 @@ export default function EncuestaCliente({ token, embedded = false }) {
               </div>
 
               {/* Pregunta 4 */}
-              <div style={styles.questionCard}>
+              <div style={{ ...styles.questionCard, borderColor: p4 ? 'rgba(220, 38, 38, 0.4)' : '#e4e4e7', transition: 'border-color 0.2s ease' }}>
                 <p style={styles.questionTitle}>
                   <strong>4.</strong> Agilidad o rapidez para resolver las consultas o reclamos formulados por el usuario. <span style={{ color: '#ef4444' }}>*</span>
                 </p>
@@ -265,7 +279,7 @@ export default function EncuestaCliente({ token, embedded = false }) {
               </div>
 
               {/* Pregunta 5 */}
-              <div style={styles.questionCard}>
+              <div style={{ ...styles.questionCard, borderColor: p5 ? 'rgba(220, 38, 38, 0.4)' : '#e4e4e7', transition: 'border-color 0.2s ease' }}>
                 <p style={styles.questionTitle}>
                   <strong>5.</strong> Tiempo de espera para ser atendido, al momento de comunicar un reclamo o queja. <span style={{ color: '#ef4444' }}>*</span>
                 </p>
@@ -290,9 +304,22 @@ export default function EncuestaCliente({ token, embedded = false }) {
               <div style={{ marginTop: '18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: '#52525b', fontWeight: 700 }}>
                   <span>Progreso de la encuesta:</span>
-                  <span style={{ color: respondidasCount === 5 ? '#dc2626' : '#71717a', fontWeight: 800 }}>
+                  <span style={{ color: respondidasCount === 5 ? '#10b981' : '#dc2626', fontWeight: 800 }}>
                     {respondidasCount === 5 ? '✓ 5 de 5 completadas' : `${respondidasCount} de 5 preguntas calificadas`}
                   </span>
+                </div>
+
+                <div style={{ height: '7px', background: '#e4e4e7', borderRadius: '999px', overflow: 'hidden' }}>
+                  <motion.div
+                    initial={{ width: 0 }}
+                    animate={{ width: `${(respondidasCount / 5) * 100}%` }}
+                    transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                    style={{
+                      height: '100%',
+                      borderRadius: '999px',
+                      background: respondidasCount === 5 ? '#10b981' : '#dc2626'
+                    }}
+                  />
                 </div>
 
                 {formError && (
@@ -302,8 +329,9 @@ export default function EncuestaCliente({ token, embedded = false }) {
                   </div>
                 )}
 
-                <button
+                <motion.button
                   type="submit"
+                  whileTap={submitting || respondidasCount < 5 ? undefined : { scale: 0.98 }}
                   disabled={submitting || respondidasCount < 5}
                   style={{
                     ...styles.btnSubmit,
@@ -320,14 +348,26 @@ export default function EncuestaCliente({ token, embedded = false }) {
                   ) : (
                     <><i className="fa-solid fa-paper-plane" style={{ marginRight: '8px' }}></i> Enviar Calificación</>
                   )}
-                </button>
+                </motion.button>
               </div>
 
             </form>
           </div>
         ) : (
-          <div style={styles.thanksPanel}>
-            <div style={{ fontSize: '3.8rem', marginBottom: '12px' }}>🎉</div>
+          <motion.div
+            initial={{ opacity: 0, scale: 0.92 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+            style={styles.thanksPanel}
+          >
+            <motion.div
+              initial={{ scale: 0.5, rotate: -12 }}
+              animate={{ scale: 1, rotate: 0 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 18, delay: 0.08 }}
+              style={{ fontSize: '3.8rem', marginBottom: '12px' }}
+            >
+              🎉
+            </motion.div>
             <h3 style={{ color: '#09090b', fontSize: '1.6rem', fontWeight: 900, margin: '0 0 10px 0' }}>
               ¡Muchas Gracias!
             </h3>
@@ -337,9 +377,9 @@ export default function EncuestaCliente({ token, embedded = false }) {
             <div style={{ display: 'inline-block', padding: '6px 14px', borderRadius: '20px', background: 'rgba(220, 38, 38, 0.1)', color: '#b91c1c', fontWeight: 800, fontSize: '0.82rem', border: '1px solid rgba(220, 38, 38, 0.25)' }}>
               ✓ Encuesta Oficial Registrada
             </div>
-          </div>
+          </motion.div>
         )}
-      </div>
+      </SmoothPanel>
     </div>
   );
 }

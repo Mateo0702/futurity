@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import html2canvas from 'html2canvas';
+import { motion, AnimatePresence } from 'framer-motion';
 import ReporteArcotelSubTab from './ReporteArcotelSubTab';
+import { GlassStatsCard, AnimatedTabPill } from './ui/MotionPrimitives';
 
 const LISTA_HORARIOS_TURNO = [
   "LIBRE",
@@ -658,73 +660,39 @@ function ReportesTab({ token, user, initialSubTab, initialFecha }) {
       </div>
 
       {/* Sub-pestañas de Reportes */}
-      <div style={{ display: 'flex', gap: '12px', marginBottom: '25px', borderBottom: '2px solid var(--border-color)', paddingBottom: '10px', flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          onClick={() => setReportSubTab('calidad')}
-          style={{
-            background: 'none', border: 'none', padding: '10px 18px', fontWeight: 800, fontSize: '0.95rem',
-            color: reportSubTab === 'calidad' ? 'var(--primary)' : 'var(--sidebar-text)',
-            borderBottom: reportSubTab === 'calidad' ? '3px solid var(--primary)' : 'none',
-            cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px'
-          }}
-        >
-          <i className="fa-solid fa-clipboard-check"></i> Detalle de Visitas (Calidad)
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setReportSubTab('actividades')}
-          style={{
-            background: 'none', border: 'none', padding: '10px 18px', fontWeight: 800, fontSize: '0.95rem',
-            color: reportSubTab === 'actividades' ? '#ea580c' : 'var(--sidebar-text)',
-            borderBottom: reportSubTab === 'actividades' ? '3px solid #ea580c' : 'none',
-            cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px'
-          }}
-        >
-          <i className="fa-solid fa-people-carry-box"></i> Resumen por Técnico
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setReportSubTab('dia-siguiente')}
-          style={{
-            background: 'none', border: 'none', padding: '10px 18px', fontWeight: 800, fontSize: '0.95rem',
-            color: reportSubTab === 'dia-siguiente' ? '#0284c7' : 'var(--sidebar-text)',
-            borderBottom: reportSubTab === 'dia-siguiente' ? '3px solid #0284c7' : 'none',
-            cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px'
-          }}
-        >
-          <i className="fa-solid fa-calendar-day"></i> Visitas Día Siguiente
-        </button>
-
-        {userRole !== 'AUDITOR' && (
-          <button
-            type="button"
-            onClick={() => setReportSubTab('cuadro-mando')}
-            style={{
-              background: 'none', border: 'none', padding: '10px 18px', fontWeight: 800, fontSize: '0.95rem',
-              color: reportSubTab === 'cuadro-mando' ? '#1f497d' : 'var(--sidebar-text)',
-              borderBottom: reportSubTab === 'cuadro-mando' ? '3px solid #1f497d' : 'none',
-              cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px'
-            }}
-          >
-            <i className="fa-solid fa-gauge-high"></i> Reporte General
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setReportSubTab('arcotel')}
-          style={{
-            background: 'none', border: 'none', padding: '10px 18px', fontWeight: 800, fontSize: '0.95rem',
-            color: reportSubTab === 'arcotel' ? '#0284c7' : 'var(--sidebar-text)',
-            borderBottom: reportSubTab === 'arcotel' ? '3px solid #0284c7' : 'none',
-            cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px'
-          }}
-        >
-          <i className="fa-solid fa-shield-halved"></i> Reportes ARCOTEL
-        </button>
+      <div className="metricas-subtabs-bar">
+        {[
+          { id: 'calidad', label: 'Detalle de Visitas (Calidad)', icon: 'fa-clipboard-check', activeColor: 'var(--primary)' },
+          { id: 'actividades', label: 'Resumen por Técnico', icon: 'fa-people-carry-box', activeColor: '#ea580c' },
+          { id: 'dia-siguiente', label: 'Visitas Día Siguiente', icon: 'fa-calendar-day', activeColor: '#0284c7' },
+          ...(userRole !== 'AUDITOR'
+            ? [{ id: 'cuadro-mando', label: 'Reporte General', icon: 'fa-gauge-high', activeColor: '#1f497d' }]
+            : []),
+          { id: 'arcotel', label: 'Reportes ARCOTEL', icon: 'fa-shield-halved', activeColor: '#0284c7' }
+        ].map((tabItem) => {
+          const isRepActive = reportSubTab === tabItem.id;
+          return (
+            <button
+              key={tabItem.id}
+              type="button"
+              onClick={() => setReportSubTab(tabItem.id)}
+              className="metricas-subtab-btn"
+              style={{
+                fontWeight: isRepActive ? 800 : 700,
+                color: isRepActive ? tabItem.activeColor : 'var(--sidebar-text)'
+              }}
+            >
+              {isRepActive && (
+                <AnimatedTabPill
+                  layoutId="reportes-subtab-pill"
+                  className="metricas-subtab-pill"
+                />
+              )}
+              <i className={`fa-solid ${tabItem.icon}`}></i>
+              <span>{tabItem.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {reportSubTab === 'arcotel' ? (
@@ -797,28 +765,31 @@ function ReportesTab({ token, user, initialSubTab, initialFecha }) {
               )}
 
               <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.97 }}
                   onClick={loadReportData}
                   style={{ background: 'var(--profile-bg)', color: 'var(--text-main)', border: '1px solid var(--border-color)', padding: '11px 20px', borderRadius: '12px', fontWeight: 800, fontSize: '0.9rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
                 >
                   <i className="fa-solid fa-arrows-rotate"></i> Actualizar Vista
-                </button>
+                </motion.button>
 
                 {reportSubTab === 'cuadro-mando' && (
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.97 }}
                     onClick={handleShareLink}
                     style={{ background: '#4f46e5', color: 'white', border: 'none', padding: '11px 18px', borderRadius: '12px', fontWeight: 800, fontSize: '0.88rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 4px 12px rgba(79, 70, 229, 0.25)' }}
                   >
                     <i className="fa-solid fa-share-nodes"></i> Compartir Link
-                  </button>
+                  </motion.button>
                 )}
 
                 {(reportSubTab === 'cuadro-mando' || reportSubTab === 'actividades' || reportSubTab === 'dia-siguiente') && (
                   <>
-                    <button
+                    <motion.button
                       type="button"
+                      whileTap={{ scale: 0.97 }}
                       disabled={exportingImg || loading}
                       onClick={() => handleExportReportImage('copy')}
                       style={{
@@ -830,10 +801,11 @@ function ReportesTab({ token, user, initialSubTab, initialFecha }) {
                     >
                       <i className={`fa-solid ${copiedImgFeedback ? 'fa-check' : 'fa-copy'}`}></i>
                       {copiedImgFeedback ? '¡Imagen Copiada!' : 'Copiar Imagen'}
-                    </button>
+                    </motion.button>
 
-                    <button
+                    <motion.button
                       type="button"
+                      whileTap={{ scale: 0.97 }}
                       disabled={exportingImg || loading}
                       onClick={() => handleExportReportImage('download')}
                       style={{
@@ -845,12 +817,13 @@ function ReportesTab({ token, user, initialSubTab, initialFecha }) {
                     >
                       <i className={`fa-solid ${exportingImg ? 'fa-spinner fa-spin' : 'fa-camera'}`}></i>
                       {exportingImg ? 'Generando...' : 'Descargar Imagen (PNG)'}
-                    </button>
+                    </motion.button>
                   </>
                 )}
 
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.97 }}
                   disabled={downloadingExcel}
                   onClick={handleDownloadExcel}
                   style={{
@@ -860,7 +833,7 @@ function ReportesTab({ token, user, initialSubTab, initialFecha }) {
                 >
                   <i className={`fa-solid ${downloadingExcel ? 'fa-spinner fa-spin' : 'fa-file-excel'}`}></i>
                   {downloadingExcel ? 'Generando Excel...' : 'Descargar Reporte Excel'}
-                </button>
+                </motion.button>
               </div>
             </div>
           </div>
@@ -958,19 +931,19 @@ function ReportesTab({ token, user, initialSubTab, initialFecha }) {
 
           {/* KPI Conteo Global */}
           {reportSubTab !== 'cuadro-mando' && (
-            <div style={{ background: 'var(--card-bg)', borderRadius: '20px', border: '1px solid var(--border-color)', padding: '20px 24px', marginBottom: '25px', display: 'flex', alignItems: 'center', gap: '16px', boxShadow: 'var(--shadow-sm)' }}>
-              <div style={{ background: 'rgba(5, 150, 105, 0.12)', color: '#059669', width: '48px', height: '48px', borderRadius: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.4rem' }}>
+            <GlassStatsCard style={{ borderRadius: '20px', padding: '20px 24px', marginBottom: '25px', display: 'flex', alignItems: 'center', gap: '16px' }}>
+              <div className="metric-kpi-icon" style={{ background: 'rgba(5, 150, 105, 0.12)', color: '#059669' }}>
                 <i className="fa-solid fa-chart-line"></i>
               </div>
-              <div>
-                <span style={{ fontSize: '0.78rem', color: 'var(--sidebar-text)', fontWeight: 800, textTransform: 'uppercase' }}>
-                  Total Visitas / Actividades Registradas en Vista Previa
-                </span>
+              <div className="metric-kpi-info">
                 <h3 style={{ margin: 0, fontSize: '1.9rem', color: 'var(--text-main)', fontWeight: 900 }}>
                   {totalKpi}
                 </h3>
+                <p style={{ margin: '2px 0 0 0' }}>
+                  Total Visitas / Actividades Registradas en Vista Previa
+                </p>
               </div>
-            </div>
+            </GlassStatsCard>
           )}
 
           {/* Previsualización de Datos */}
@@ -1540,14 +1513,29 @@ function ReportesTab({ token, user, initialSubTab, initialFecha }) {
       )}
 
       {/* Photo Modal Zoom */}
-      {previewPhoto && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '20px' }} onClick={() => setPreviewPhoto(null)}>
-          <div style={{ position: 'relative', maxWidth: '90vw', maxHeight: '90vh' }}>
-            <img src={previewPhoto} alt="Evidencia Zoom" style={{ maxWidth: '100%', maxHeight: '85vh', borderRadius: '12px', boxShadow: '0 10px 40px rgba(0,0,0,0.5)' }} />
-            <button type="button" onClick={() => setPreviewPhoto(null)} style={{ position: 'absolute', top: '-15px', right: '-15px', background: '#ef4444', color: 'white', border: 'none', width: '36px', height: '36px', borderRadius: '50%', fontWeight: 800, cursor: 'pointer' }}>✕</button>
-          </div>
-        </div>
-      )}
+      <AnimatePresence>
+        {previewPhoto && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '20px' }}
+            onClick={() => setPreviewPhoto(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.92, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.92, opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              style={{ position: 'relative', maxWidth: '90vw', maxHeight: '90vh' }}
+            >
+              <img src={previewPhoto} alt="Evidencia Zoom" style={{ maxWidth: '100%', maxHeight: '85vh', borderRadius: '12px', boxShadow: '0 10px 40px rgba(0,0,0,0.5)' }} />
+              <button type="button" onClick={() => setPreviewPhoto(null)} style={{ position: 'absolute', top: '-15px', right: '-15px', background: '#ef4444', color: 'white', border: 'none', width: '36px', height: '36px', borderRadius: '50%', fontWeight: 800, cursor: 'pointer' }}>✕</button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
