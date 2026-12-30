@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Futurity Atlas</string>
+    <!-- app_name se define por flavor en build.gradle (Futurity Atlas vs Atlas PRUEBAS) -->
     <!-- Change this URL to your PC's IP or production domain -->
     <string name="server_url">https://atlas.futurity.com.ec</string>
     <string name="location_service_channel_id">location_service_channel</string>

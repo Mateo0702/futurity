@@ -2,6 +2,21 @@ import React, { useState, useEffect, useRef } from 'react';
 import { BrowserMultiFormatReader, BarcodeFormat, DecodeHintType } from '@zxing/library';
 import { createWorker } from 'tesseract.js';
 import FirmaCanvasModal from './FirmaCanvasModal';
+import ChecklistTecnicoModulo from './ChecklistTecnicoModulo';
+import ChecklistEnvioClienteModal from './ChecklistEnvioClienteModal';
+import {
+  saveDraftLocal,
+  loadDraftLocal,
+  clearDraftLocal,
+  stripBase64FromDraft,
+  WIFI_ZONAS_DEFAULT,
+  CATV_CHECKS_DEFAULT,
+  SMART_HOME_CHECKS_DEFAULT,
+  buildDefaultActividades,
+  evaluarPotenciasCliente,
+  ACTIVIDADES_CHECKLIST_CATALOGO,
+  buildMapaWifiMeta,
+} from '../utils/checklistStorage';
 
 function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdmin, canSwitchToAdmin }) {
   const tecnicoName = tecnicoNombreParam || user?.nombre || '';
@@ -22,7 +37,17 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
   
   // Offline Mode & App Update State
   const [isOfflineMode, setIsOfflineMode] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState({ available: false, newVersion: '', releaseNotes: '', apkUrl: '' });
+  const [updateInfo, setUpdateInfo] = useState({ available: false, mandatory: false, newVersion: '', releaseNotes: '', apkUrl: '' });
+  const [configOperativa, setConfigOperativa] = useState({
+    potencia_rx_max_dbm: -24.0,
+    potencia_tx_max_dbm: -27.0,
+    potencia_nap_max_dbm: -24.0,
+    potencia_conector_max_dbm: -24.0,
+    dns_futurity_primario: '170.246.87.4',
+    dns_futurity_secundario: '1.1.1.1',
+  });
+  const [draftSyncStatus, setDraftSyncStatus] = useState('');
+  const draftSaveTimerRef = useRef(null);
   const [soluciones, setSoluciones] = useState([]);
   const [catalogoMateriales, setCatalogoMateriales] = useState([]);
   const [catalogoOnt, setCatalogoOnt] = useState([]);
@@ -58,6 +83,9 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
   const [showQRModal, setShowQRModal] = useState(false);
   const [qrToken, setQrToken] = useState('');
   const [qrClienteName, setQrClienteName] = useState('');
+
+  // Modal Descarga PDF + Envío WhatsApp al Cliente
+  const [checklistEnvioModal, setChecklistEnvioModal] = useState(null);
 
   // Main Navigation Tab State ('agenda' | 'pedidos' | 'vehiculo')
   const [activeMainTab, setActiveMainTab] = useState('agenda');
@@ -570,6 +598,9 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
         setCatalogoOnt(data.catalogo_ont || []);
         setCatalogoRouter(data.catalogo_router || []);
         setTecnicosLista(data.tecnicos_lista || []);
+        if (data.config_operativa) {
+          setConfigOperativa(prev => ({ ...prev, ...data.config_operativa }));
+        }
 
         // Cargar requisiciones activas y estado de entregas
         cargarMisRequisiciones();
@@ -581,13 +612,42 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
           const fresh = freshVisitas.find(x => x.id_visita === prevActive.id_visita);
           return fresh || prevActive;
         });
+
+        // Cargar borradores locales (IndexedDB) + borrador del servidor por cada visita activa
+        const localDraftsMap = {};
+        await Promise.all(
+          freshVisitas
+            .filter(v => v.estado !== 'FINALIZADA')
+            .map(async (v) => {
+              try {
+                const localRec = await loadDraftLocal(v.id_visita);
+                let serverDraft = null;
+                if (v.borrador_tecnico_json) {
+                  try {
+                    serverDraft = typeof v.borrador_tecnico_json === 'string'
+                      ? JSON.parse(v.borrador_tecnico_json)
+                      : v.borrador_tecnico_json;
+                  } catch (_) {}
+                }
+                if (localRec?.data && serverDraft) {
+                  localDraftsMap[v.id_visita] = { ...serverDraft, ...localRec.data };
+                } else if (localRec?.data) {
+                  localDraftsMap[v.id_visita] = localRec.data;
+                } else if (serverDraft) {
+                  localDraftsMap[v.id_visita] = serverDraft;
+                }
+              } catch (_) {}
+            })
+        );
         
-        // Initialize form closures state, updating fields from fresh visit data
+        // Initialize form closures state, restoring saved draft if available
         setFormCierre(prev => {
           const nextForm = { ...prev };
           freshVisitas.forEach(v => {
             if (!nextForm[v.id_visita]) {
+              const restored = localDraftsMap[v.id_visita] || {};
               nextForm[v.id_visita] = {
+                ...defaultFormState,
                 solucion_tecnico: v.solucion_tecnico || '',
                 observacion_tecnico: v.observacion_tecnico || '',
                 modelo_onu: v.modelo_onu || v.modelo_ont || '',
@@ -599,19 +659,15 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
                 numero_serie_router_secundario: v.numero_serie_router_secundario || '',
                 tipo_mesh: v.tipo_mesh || 'CABLEADO',
                 cantidad_routers: v.cantidad_routers || 1,
-                metodo_firma: 'REMOTA',
-                motivo_sin_firma: 'TRABAJO_EXTERNO',
                 coordenadas_tecnico: v.coordenadas_tecnico || '',
-                equipos_juntos: true,
-                foto_equipos_base64: '',
-                foto_equipos_2_base64: '',
-                firma_cliente_base64: '',
-                firma_recibida: '0',
-                foto_extra_1_base64: '',
-                foto_extra_2_base64: '',
-                foto_extra_3_base64: '',
-                foto_extra_4_base64: '',
-                materiales: []
+                ssid_wifi: v.ssid_wifi || '',
+                dns_primario: v.dns_primario || '',
+                dns_secundario: v.dns_secundario || '',
+                wifi_zonas: WIFI_ZONAS_DEFAULT.map(z => ({ ...z })),
+                catv_checks: { ...CATV_CHECKS_DEFAULT },
+                smart_home_checks: { ...SMART_HOME_CHECKS_DEFAULT },
+                actividades_checklist: buildDefaultActividades(),
+                ...restored
               };
             }
           });
@@ -656,10 +712,30 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
 
 
   const defaultFormState = {
+    modulo_actual: 1,
     solucion_tecnico: '',
     observacion_tecnico: '',
     modelo_onu: '',
     modelo_router: '',
+    ssid_wifi: '',
+    dns_primario: '',
+    dns_secundario: '',
+    potencia_nap_dbm: '',
+    potencia_nap_ok: false,
+    potencia_conector_dbm: '',
+    potencia_conector_ok: false,
+    potencia_onu_rx_dbm: '',
+    potencia_onu_tx_dbm: '',
+    potencia_onu_ok: false,
+    otp_autorizacion: '',
+    otp_autorizado_verificado: false,
+    otp_aprobado_por: '',
+    otp_motivo: '',
+    wifi_zonas: WIFI_ZONAS_DEFAULT.map(z => ({ ...z })),
+    catv_checks: { ...CATV_CHECKS_DEFAULT },
+    aplica_smart_home: false,
+    smart_home_checks: { ...SMART_HOME_CHECKS_DEFAULT },
+    actividades_checklist: buildDefaultActividades(),
     metodo_firma: 'REMOTA',
     motivo_sin_firma: 'TRABAJO_EXTERNO',
     coordenadas_tecnico: '',
@@ -692,14 +768,42 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
   const updateFormState = (id, fields) => {
     setFormCierre(prev => {
       const current = prev[id] || defaultFormState;
+      const updated = {
+        ...current,
+        ...fields
+      };
+      if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = setTimeout(() => {
+        saveDraftLocal(id, updated);
+        setDraftSyncStatus('💾 Autoguardado local');
+      }, 300);
       return {
         ...prev,
-        [id]: {
-          ...current,
-          ...fields
-        }
+        [id]: updated
       };
     });
+  };
+
+  const handleSwitchModule = (idVisita, nextModule) => {
+    const current = getFormState(idVisita);
+    const updated = { ...current, modulo_actual: nextModule };
+    updateFormState(idVisita, { modulo_actual: nextModule });
+    saveDraftLocal(idVisita, updated);
+    // Sincronizar borrador parcial liviano al servidor al cambiar de módulo
+    if (!isOfflineMode) {
+      fetch(`/api/tecnico/visita/${idVisita}/borrador`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ borrador: stripBase64FromDraft(updated) })
+      })
+        .then(r => {
+          if (r.ok) setDraftSyncStatus('☁️ Borrador sincronizado');
+        })
+        .catch(() => {});
+    }
   };
 
   const activeFormState = activeVisita ? getFormState(activeVisita.id_visita) : defaultFormState;
@@ -846,25 +950,30 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
             } catch (e) {}
           }
 
+          const minVersionCode = parseInt(vData.min_version_code || 0);
+          const isMandatory = minVersionCode > 0 && installedVersionCode < minVersionCode;
+
           // Si la versión instalada ya es igual o mayor a la del servidor, NO mostrar banner
-          if (installedVersionCode >= vData.version_code) {
-            setUpdateInfo({ available: false });
+          if (installedVersionCode >= vData.version_code && !isMandatory) {
+            setUpdateInfo({ available: false, mandatory: false });
             return;
           }
 
-          // Verificar si el técnico ya cerró el aviso en esta sesión
-          if (sessionStorage.getItem('dismiss_apk_update_' + vData.version_code) === '1') {
-            setUpdateInfo({ available: false });
+          // Solo permitir cerrar el aviso si NO es actualización obligatoria (min_version_code)
+          if (!isMandatory && sessionStorage.getItem('dismiss_apk_update_' + vData.version_code) === '1') {
+            setUpdateInfo({ available: false, mandatory: false });
             return;
           }
 
           setUpdateInfo({
             available: true,
+            mandatory: isMandatory,
             newVersion: vData.version_name,
             releaseNotes: vData.release_notes,
             apkUrl: vData.apk_url,
-            forceUpdate: vData.force_update,
-            versionCode: vData.version_code
+            forceUpdate: vData.force_update || isMandatory,
+            versionCode: vData.version_code,
+            minVersionCode
           });
         }
       } catch (e) {
@@ -2048,7 +2157,7 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
       canvas.removeEventListener('touchend', handleTouchEnd);
       canvas.removeEventListener('touchcancel', handleTouchEnd);
     };
-  }, [activeFormState?.metodo_firma, activeVisita?.id_visita]);
+  }, [activeFormState?.metodo_firma, activeVisita?.id_visita, activeFormState?.modulo_actual, activeSubTab]);
 
   const limpiarCanvasFirma = (visitaId) => {
     const canvas = canvasRef.current;
@@ -2120,22 +2229,34 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
   };
 
   // --- Dynamic Materials List ---
-  const addMaterialRow = (visitaId) => {
-    // Solo permitir materiales que el técnico tiene asignados físicamente en su buseta
-    const materialesBusetaDisponibles = (inventarioVehiculoData.materiales || []).filter(m => (m.cantidad_disponible || 0) > 0);
-    if (materialesBusetaDisponibles.length === 0) {
-      alert("⚠️ No tienes materiales con stock disponible en tu buseta. Si necesitas insumos, solicítalos a Bodega desde la sección de 'Pedir Material'.");
+  const addMaterialRowWithId = (visitaId, idMaterial) => {
+    const form = getFormState(visitaId);
+    if ((form.materiales || []).some(m => String(m.id_material) === String(idMaterial))) {
+      alert('⚠️ Este material ya fue agregado. Modifica la cantidad en la fila existente.');
       return;
     }
-    const primerMat = materialesBusetaDisponibles[0];
-    const form = getFormState(visitaId);
-    const item = {
-      id_material: primerMat.id_material.toString(),
-      cantidad: '1'
-    };
+    const matVeh = (inventarioVehiculoData.materiales || []).find(m => String(m.id_material) === String(idMaterial));
+    if (!matVeh || Number(matVeh.cantidad_disponible || 0) <= 0) {
+      alert('⚠️ Material sin stock disponible en tu buseta.');
+      return;
+    }
     updateFormState(visitaId, {
-      materiales: [...form.materiales, item]
+      materiales: [...(form.materiales || []), { id_material: String(idMaterial), cantidad: '1' }]
     });
+  };
+
+  const addMaterialRow = (visitaId) => {
+    // Solo permitir materiales que el técnico tiene asignados físicamente en su buseta y que no estén repetidos
+    const form = getFormState(visitaId);
+    const usados = new Set((form.materiales || []).map(m => String(m.id_material)));
+    const materialesBusetaDisponibles = (inventarioVehiculoData.materiales || []).filter(
+      m => (m.cantidad_disponible || 0) > 0 && !usados.has(String(m.id_material))
+    );
+    if (materialesBusetaDisponibles.length === 0) {
+      alert("⚠️ No tienes más materiales disponibles para agregar desde tu buseta.");
+      return;
+    }
+    addMaterialRowWithId(visitaId, materialesBusetaDisponibles[0].id_material);
   };
 
   const removeMaterialRow = (visitaId, idx) => {
@@ -2216,9 +2337,15 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
       return;
     }
 
-    // Validar que los materiales provengan exclusivamente de la buseta y no excedan el stock disponible
+    // Validar que los materiales no estén duplicados, provengan de la buseta y no excedan stock
     if (form.materiales && form.materiales.length > 0) {
+      const vistos = new Set();
       for (const m of form.materiales) {
+        if (vistos.has(String(m.id_material))) {
+          alert("⚠️ Existen materiales duplicados en la lista. Consolida la cantidad en una sola fila.");
+          return;
+        }
+        vistos.add(String(m.id_material));
         const matVeh = (inventarioVehiculoData.materiales || []).find(it => String(it.id_material) === String(m.id_material));
         if (!matVeh) {
           alert(`⚠️ El material seleccionado no está asignado a tu buseta.`);
@@ -2236,8 +2363,43 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
       }
     }
 
+    // Validar potencias ópticas y OTP si está fuera de rango
+    const evalPot = evaluarPotenciasCliente(form, activeVisita, configOperativa);
+    if (evalPot.fueraRango && !evalPot.exento) {
+      if (!form.otp_autorizado_verificado || !form.otp_autorizacion) {
+        alert(`🚨 Potencia óptica fuera de rango (${evalPot.motivos.join(', ')}). Ve al Módulo 2 para solicitar y validar el código OTP de autorización.`);
+        updateFormState(idVisita, { modulo_actual: 2 });
+        return;
+      }
+    }
+
+    // Validar observaciones obligatorias del checklist técnico (Módulo 3)
+    const acts = form.actividades_checklist || {};
+    const faltantesObs = ACTIVIDADES_CHECKLIST_CATALOGO.filter(a => {
+      if (a.autoPorApp) return false;
+      const ans = acts[a.num];
+      return ans && ans.respuesta === a.alertaSi && !String(ans.observacion || '').trim();
+    });
+    if (faltantesObs.length > 0) {
+      alert(`⚠️ Completa la observación requerida en el Módulo 3 (Actividades: #${faltantesObs.map(a => a.num).join(', #')}).`);
+      updateFormState(idVisita, { modulo_actual: 3 });
+      return;
+    }
+
     setIsFinalizing(true);
     try {
+      const zonasFiltradas = (form.wifi_zonas || []).filter(z => z.zona);
+      const checklistEstructurado = {
+        wifi_zonas: zonasFiltradas,
+        mapa_wifi_meta: buildMapaWifiMeta(zonasFiltradas),
+        catv_checks: form.catv_checks || {},
+        aplica_smart_home: !!form.aplica_smart_home,
+        smart_home_checks: form.aplica_smart_home ? (form.smart_home_checks || {}) : null,
+        actividades: form.actividades_checklist || {},
+        otp_motivo: form.otp_motivo || '',
+        otp_aprobado_por: form.otp_aprobado_por || '',
+      };
+
       const payload = {
         solucion_tecnico: form.solucion_tecnico,
         observacion_tecnico: form.observacion_tecnico,
@@ -2249,6 +2411,18 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
         numero_serie_router_secundario: form.tiene_mesh ? form.numero_serie_router_secundario : null,
         tipo_mesh: form.tiene_mesh ? form.tipo_mesh : null,
         cantidad_routers: form.tiene_mesh ? (parseInt(form.cantidad_routers) || 2) : 1,
+        ssid_wifi: form.ssid_wifi || null,
+        dns_primario: form.dns_primario || null,
+        dns_secundario: form.dns_secundario || null,
+        potencia_nap_dbm: form.potencia_nap_dbm || null,
+        potencia_nap_ok: !!form.potencia_nap_ok,
+        potencia_conector_dbm: form.potencia_conector_dbm || null,
+        potencia_conector_ok: !!form.potencia_conector_ok,
+        potencia_onu_rx_dbm: form.potencia_onu_rx_dbm || null,
+        potencia_onu_tx_dbm: form.potencia_onu_tx_dbm || null,
+        potencia_onu_ok: !!form.potencia_onu_ok,
+        otp_autorizacion: form.otp_autorizacion || null,
+        checklist_json: checklistEstructurado,
         coordenadas_tecnico: form.coordenadas_tecnico,
         metodo_firma: form.metodo_firma,
         motivo_sin_firma: form.motivo_sin_firma,
@@ -2283,7 +2457,15 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
       });
       const data = await res.json();
       if (res.ok && data.status === 'ok') {
-        alert('Visita finalizada y registrada con éxito.');
+        await clearDraftLocal(idVisita);
+        const visitaCerradaInfo = {
+          ...(activeVisita || {}),
+          id_visita: idVisita,
+          token_rastreo: data.token_rastreo || activeVisita?.token_rastreo || '',
+          telefonos: data.telefonos || activeVisita?.telefonos || '',
+          cliente: data.cliente || activeVisita?.cliente || '',
+          contrato: data.contrato || activeVisita?.contrato || '',
+        };
         if (window.AndroidBridge) {
           try {
             window.AndroidBridge.stopTracking();
@@ -2293,6 +2475,7 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
         }
         setActiveVisita(null);
         await cargarDatosPanel();
+        setChecklistEnvioModal({ visita: visitaCerradaInfo, esPostCierre: true });
       } else {
         alert(data.message || 'Error al guardar el cierre de visita.');
       }
@@ -2308,8 +2491,74 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
 
     <div className="panel-container tecnico-scroll-container" style={{ padding: '16px 16px 90px 16px', maxWidth: '800px', margin: '0 auto', width: '100%', minHeight: '100%', boxSizing: 'border-box', touchAction: 'pan-y', WebkitOverflowScrolling: 'touch' }}>
       
-      {/* Banner de Actualización In-App Automática */}
-      {updateInfo.available && (
+      {/* Modal Bloqueante por Actualización Obligatoria (min_version_code) */}
+      {updateInfo.available && updateInfo.mandatory && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 999999,
+          background: 'rgba(15, 23, 42, 0.96)',
+          backdropFilter: 'blur(8px)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '24px',
+        }}>
+          <div style={{
+            background: '#1e293b',
+            border: '2px solid #ef4444',
+            borderRadius: '20px',
+            padding: '26px',
+            maxWidth: '400px',
+            width: '100%',
+            textAlign: 'center',
+            color: '#f8fafc',
+            boxShadow: '0 20px 50px rgba(0,0,0,0.6)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '14px'
+          }}>
+            <div style={{ fontSize: '2.6rem' }}>⚠️</div>
+            <h2 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 900, color: '#fca5a5' }}>
+              Actualización Obligatoria Requerida
+            </h2>
+            <p style={{ margin: 0, fontSize: '0.86rem', color: '#cbd5e1', lineHeight: 1.45 }}>
+              Tu versión de Futurity Atlas está desactualizada. Para continuar operando y registrar visitas, instala la versión <strong>{updateInfo.newVersion}</strong>.
+            </p>
+            {updateInfo.releaseNotes && (
+              <div style={{ background: 'rgba(15, 23, 42, 0.7)', borderRadius: '10px', padding: '10px', fontSize: '0.78rem', color: '#94a3b8' }}>
+                {updateInfo.releaseNotes}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (window.AndroidBridge && typeof window.AndroidBridge.downloadAndInstallUpdate === 'function') {
+                  window.AndroidBridge.downloadAndInstallUpdate(updateInfo.apkUrl);
+                } else {
+                  window.location.href = updateInfo.apkUrl;
+                }
+              }}
+              style={{
+                background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '12px',
+                padding: '14px',
+                fontWeight: 900,
+                fontSize: '0.95rem',
+                cursor: 'pointer',
+                boxShadow: '0 6px 18px rgba(37, 99, 235, 0.45)'
+              }}
+            >
+              📥 Descargar e Instalar Actualización
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Banner de Actualización In-App Automática (opcional si >= min_version_code) */}
+      {updateInfo.available && !updateInfo.mandatory && (
         <div style={{
           background: 'linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%)',
           color: '#ffffff',
@@ -3949,840 +4198,49 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
                   </div>
                 )}
 
-                {/* 3. EN_PROGRESO STATE ACTIONS (FORM CLOSURE) */}
+                {/* 3. EN_PROGRESO STATE ACTIONS (CHECKLIST MODULAR 4 PASOS) */}
                 {activeVisita.estado === 'EN_PROGRESO' && (
-                  <form onSubmit={(e) => handleFinalizeSubmit(e, activeVisita.id_visita)} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-                    <h3 style={{ margin: '0 0 5px 0', fontSize: '1.05rem', color: '#38bdf8', fontWeight: 800, textAlign: 'center', textTransform: 'uppercase' }}>
-                      Cierre de {activeVisita.es_instalacion === 1 ? 'Instalación' : 'Visita Técnica'}
-                    </h3>
-
-                    {/* Solutions list */}
-                    <div>
-                      <label style={{ fontWeight: 700, fontSize: '0.82rem', display: 'block', marginBottom: '6px', color: '#94a3b8' }}>Solución Técnica Aplicada:</label>
-                      <select 
-                        value={activeFormState.solucion_tecnico} 
-                        onChange={(e) => updateFormState(activeVisita.id_visita, { solucion_tecnico: e.target.value })} 
-                        required 
-                        style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #475569', background: '#1e293b', color: 'white', fontSize: '0.85rem', outline: 'none' }}
-                      >
-                        <option value="">-- Seleccione la solución --</option>
-                        {activeVisita.es_instalacion === 1 ? (
-                          <>
-                            <option value="INSTALACION EFECTIVA">INSTALACION EFECTIVA</option>
-                            <option value="SOLUCION PARCIAL">SOLUCION PARCIAL</option>
-                          </>
-                        ) : (
-                          soluciones
-                            .filter(s => {
-                              const n = (s?.nombre || '').toUpperCase();
-                              return !n.includes('REAGENDAD') && 
-                                     !n.includes('SATURACI') && 
-                                     !n.includes('NO DESEA') && 
-                                     !n.includes('SIN RESPUESTA') && 
-                                     !n.includes('CANCELAD');
-                            })
-                            .map((s, idx) => <option key={idx} value={s.nombre}>{s.nombre}</option>)
-                        )}
-                      </select>
-                    </div>
-
-                    {/* Observations */}
-                    <div>
-                      <label style={{ fontWeight: 700, fontSize: '0.82rem', display: 'block', marginBottom: '6px', color: '#94a3b8' }}>Observación del Técnico:</label>
-                      <textarea 
-                        value={activeFormState.observacion_tecnico} 
-                        onChange={(e) => updateFormState(activeVisita.id_visita, { observacion_tecnico: e.target.value })} 
-                        rows="3" 
-                        required 
-                        placeholder="Escriba los detalles del trabajo realizado..." 
-                        style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #475569', background: '#1e293b', color: 'white', fontSize: '0.85rem', outline: 'none', boxSizing: 'border-box' }}
-                      />
-                    </div>
-
-                    {/* --- SECCIÓN DE EQUIPOS EN DOMICILIO --- */}
-                    <div style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(56, 189, 248, 0.25)', borderRadius: '12px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '8px' }}>
-                        <h6 style={{ margin: 0, fontSize: '0.88rem', fontWeight: 850, color: '#38bdf8', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <i className="fa-solid fa-server"></i> Registro y Configuración de Equipos
-                        </h6>
-                      </div>
-
-                      {/* 1. ONT / ONU */}
-                      <div style={{ background: 'rgba(15, 23, 42, 0.6)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '10px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <label style={{ fontWeight: 800, fontSize: '0.82rem', color: '#10b981', margin: 0 }}>🟢 Modelo ONT / ONU:</label>
-                          {['XX530V', 'XX231V', 'XPON'].some(m => (activeFormState.modelo_onu || '').toUpperCase().includes(m)) && (
-                            <span style={{ background: 'rgba(16, 185, 129, 0.2)', color: '#34d399', fontSize: '0.7rem', fontWeight: 800, padding: '2px 6px', borderRadius: '4px' }}>
-                              ONU COMBO (Wi-Fi Integrado)
-                            </span>
-                          )}
-                        </div>
-                        <select 
-                          value={activeFormState.modelo_onu} 
-                          onChange={(e) => updateFormState(activeVisita.id_visita, { modelo_onu: e.target.value })} 
-                          style={{ width: '100%', padding: '9px', borderRadius: '8px', border: '1px solid #475569', background: '#1e293b', color: 'white', fontSize: '0.82rem' }}
-                        >
-                          <option value="">-- Ninguna --</option>
-                          {catalogoOnt.map((o, idx) => <option key={idx} value={o.nombre}>{o.nombre}</option>)}
-                        </select>
-
-                        {/* Serie ONU (SN) */}
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px', flexWrap: 'wrap', gap: '6px' }}>
-                          <label style={{ fontWeight: 700, fontSize: '0.78rem', color: '#94a3b8', margin: 0 }}>
-                            Serie GPON (SN) {activeVisita.numero_serie ? `[Actual: ${activeVisita.numero_serie}]` : ''}:
-                          </label>
-                          <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                            {inventarioVehiculoData.equipos_asignados?.some(e => e.tipo_equipo === 'ONT') && (
-                              <button
-                                type="button"
-                                onClick={() => setModalSelectorEquipo({
-                                  abierto: true,
-                                  tipo: 'ONT',
-                                  campoSn: 'numero_serie_onu',
-                                  campoModelo: 'modelo_onu',
-                                  id_visita: activeVisita.id_visita
-                                })}
-                                style={{ background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)', color: 'white', border: 'none', padding: '5px 10px', borderRadius: '6px', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px' }}
-                              >
-                                <i className="fa-solid fa-van-shuttle"></i> De mi Buseta ({inventarioVehiculoData.equipos_asignados.filter(e => e.tipo_equipo === 'ONT').length})
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => abrirEscanerEnVivo(activeVisita.id_visita, 'numero_serie_onu', true, 'Escanear Serie GPON (ONU)')}
-                              style={{ background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', color: 'white', border: 'none', padding: '5px 10px', borderRadius: '6px', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px' }}
-                            >
-                              <i className="fa-solid fa-camera"></i> 📷 Cámara
-                            </button>
-                            <label style={{ background: 'rgba(255,255,255,0.08)', color: '#94a3b8', border: '1px solid rgba(255,255,255,0.15)', padding: '4px 8px', borderRadius: '6px', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                              <i className="fa-solid fa-images"></i> Foto
-                              <input 
-                                type="file" 
-                                accept="image/*" 
-                                style={{ display: 'none' }}
-                                onChange={(e) => {
-                                  if (e.target.files && e.target.files[0]) {
-                                    procesarFotoBarcodeParaCampo(e.target.files[0], activeVisita.id_visita, 'numero_serie_onu', true);
-                                  }
-                                }}
-                              />
-                            </label>
-                          </div>
-                        </div>
-                        <input 
-                          type="text" 
-                          value={activeFormState.numero_serie_onu || ''} 
-                          onChange={(e) => updateFormState(activeVisita.id_visita, { numero_serie_onu: e.target.value })} 
-                          onBlur={(e) => {
-                            if (e.target.value) {
-                              updateFormState(activeVisita.id_visita, { numero_serie_onu: normalizarGponSn(e.target.value) });
-                            }
-                          }}
-                          placeholder="Ej. CDKT2A187B7D o selecciona de tu buseta"
-                          style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #475569', background: '#0f172a', color: '#fbbf24', fontSize: '0.85rem', fontWeight: 800, boxSizing: 'border-box' }}
-                        />
-                      </div>
-
-                      {/* 2. ROUTER PRINCIPAL */}
-                      <div style={{ background: 'rgba(15, 23, 42, 0.6)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '10px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        <label style={{ fontWeight: 800, fontSize: '0.82rem', color: '#6366f1', margin: 0 }}>📶 Router Principal:</label>
-                        <select 
-                          value={activeFormState.modelo_router} 
-                          onChange={(e) => updateFormState(activeVisita.id_visita, { modelo_router: e.target.value })} 
-                          style={{ width: '100%', padding: '9px', borderRadius: '8px', border: '1px solid #475569', background: '#1e293b', color: 'white', fontSize: '0.82rem' }}
-                        >
-                          <option value="">-- Ninguno --</option>
-                          {catalogoRouter.map((r, idx) => <option key={idx} value={r.nombre}>{r.nombre}</option>)}
-                        </select>
-
-                        {/* Serie Router Principal */}
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px', flexWrap: 'wrap', gap: '6px' }}>
-                          <label style={{ fontWeight: 700, fontSize: '0.78rem', color: '#94a3b8', margin: 0 }}>
-                            Serie Router Principal {activeVisita.numero_serie_router ? `[Actual: ${activeVisita.numero_serie_router}]` : ''}:
-                          </label>
-                          <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                            {inventarioVehiculoData.equipos_asignados?.some(e => e.tipo_equipo === 'ROUTER') && (
-                              <button
-                                type="button"
-                                onClick={() => setModalSelectorEquipo({
-                                  abierto: true,
-                                  tipo: 'ROUTER',
-                                  campoSn: 'numero_serie_router',
-                                  campoModelo: 'modelo_router',
-                                  id_visita: activeVisita.id_visita
-                                })}
-                                style={{ background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)', color: 'white', border: 'none', padding: '5px 10px', borderRadius: '6px', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px' }}
-                              >
-                                <i className="fa-solid fa-van-shuttle"></i> De mi Buseta ({inventarioVehiculoData.equipos_asignados.filter(e => e.tipo_equipo === 'ROUTER').length})
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => abrirEscanerEnVivo(activeVisita.id_visita, 'numero_serie_router', false, 'Escanear Router Principal')}
-                              style={{ background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)', color: 'white', border: 'none', padding: '5px 10px', borderRadius: '6px', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px' }}
-                            >
-                              <i className="fa-solid fa-camera"></i> 📷 Cámara
-                            </button>
-                            <label style={{ background: 'rgba(255,255,255,0.08)', color: '#94a3b8', border: '1px solid rgba(255,255,255,0.15)', padding: '4px 8px', borderRadius: '6px', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                              <i className="fa-solid fa-images"></i> Foto
-                              <input 
-                                type="file" 
-                                accept="image/*" 
-                                style={{ display: 'none' }}
-                                onChange={(e) => {
-                                  if (e.target.files && e.target.files[0]) {
-                                    procesarFotoBarcodeParaCampo(e.target.files[0], activeVisita.id_visita, 'numero_serie_router', false);
-                                  }
-                                }}
-                              />
-                            </label>
-                          </div>
-                        </div>
-                        <input 
-                          type="text" 
-                          value={activeFormState.numero_serie_router || ''} 
-                          onChange={(e) => updateFormState(activeVisita.id_visita, { numero_serie_router: e.target.value.toUpperCase() })} 
-                          placeholder="Opcional: Serie/MAC del Router Principal"
-                          style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #475569', background: '#0f172a', color: '#e2e8f0', fontSize: '0.85rem', fontWeight: 700, boxSizing: 'border-box' }}
-                        />
-                      </div>
-
-                      {/* 3. ADICIONAR ROUTER SECUNDARIO / MESH */}
-                      {!activeFormState.tiene_mesh ? (
-                        <button 
-                          type="button" 
-                          onClick={() => updateFormState(activeVisita.id_visita, { tiene_mesh: true, cantidad_routers: 2, tipo_mesh: activeFormState.tipo_mesh || 'CABLEADO' })} 
-                          style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px dashed #8b5cf6', background: 'rgba(139, 92, 246, 0.08)', color: '#c4b5fd', fontWeight: 800, fontSize: '0.82rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
-                        >
-                          <i className="fa-solid fa-plus"></i> + Adicionar Router Secundario / Mesh
-                        </button>
-                      ) : (
-                        <div style={{ background: 'rgba(139, 92, 246, 0.06)', border: '1px solid rgba(139, 92, 246, 0.3)', borderRadius: '10px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '6px' }}>
-                            <label style={{ fontWeight: 800, fontSize: '0.82rem', color: '#c4b5fd', margin: 0 }}>🔁 Router Secundario / Mesh:</label>
-                            <button 
-                              type="button" 
-                              onClick={() => updateFormState(activeVisita.id_visita, { tiene_mesh: false, router_secundario: '', numero_serie_router_secundario: '', cantidad_routers: 1 })} 
-                              style={{ background: 'transparent', border: 'none', color: '#ef4444', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer' }}
-                            >
-                              <i className="fa-solid fa-trash"></i> Quitar
-                            </button>
-                          </div>
-
-                          <select 
-                            value={activeFormState.router_secundario} 
-                            onChange={(e) => updateFormState(activeVisita.id_visita, { router_secundario: e.target.value })} 
-                            style={{ width: '100%', padding: '9px', borderRadius: '8px', border: '1px solid #475569', background: '#1e293b', color: 'white', fontSize: '0.82rem' }}
-                          >
-                            <option value="">-- Seleccionar Router Secundario --</option>
-                            {catalogoRouter.map((r, idx) => <option key={idx} value={r.nombre}>{r.nombre}</option>)}
-                          </select>
-
-                          {/* Serie Router Secundario */}
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                            <label style={{ fontWeight: 700, fontSize: '0.78rem', color: '#94a3b8', margin: 0 }}>
-                              Serie Router Secundario:
-                            </label>
-                            <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                              {inventarioVehiculoData.equipos_asignados?.some(e => e.tipo_equipo === 'ROUTER') && (
-                                <button
-                                  type="button"
-                                  onClick={() => setModalSelectorEquipo({
-                                    abierto: true,
-                                    tipo: 'ROUTER',
-                                    campoSn: 'numero_serie_router_secundario',
-                                    campoModelo: 'router_secundario',
-                                    id_visita: activeVisita.id_visita
-                                  })}
-                                  style={{ background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)', color: 'white', border: 'none', padding: '5px 10px', borderRadius: '6px', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px' }}
-                                >
-                                  <i className="fa-solid fa-van-shuttle"></i> De mi Buseta
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => abrirEscanerEnVivo(activeVisita.id_visita, 'numero_serie_router_secundario', false, 'Escanear Router Secundario')}
-                                style={{ background: 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)', color: 'white', border: 'none', padding: '5px 10px', borderRadius: '6px', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px' }}
-                              >
-                                <i className="fa-solid fa-camera"></i> 📷 Cámara
-                              </button>
-                              <label style={{ background: 'rgba(255,255,255,0.08)', color: '#94a3b8', border: '1px solid rgba(255,255,255,0.15)', padding: '4px 8px', borderRadius: '6px', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                <i className="fa-solid fa-images"></i> Foto
-                                <input 
-                                  type="file" 
-                                  accept="image/*" 
-                                  style={{ display: 'none' }}
-                                  onChange={(e) => {
-                                    if (e.target.files && e.target.files[0]) {
-                                      procesarFotoBarcodeParaCampo(e.target.files[0], activeVisita.id_visita, 'numero_serie_router_secundario', false);
-                                    }
-                                  }}
-                                />
-                              </label>
-                            </div>
-                          </div>
-                          <input 
-                            type="text" 
-                            value={activeFormState.numero_serie_router_secundario || ''} 
-                            onChange={(e) => updateFormState(activeVisita.id_visita, { numero_serie_router_secundario: e.target.value.toUpperCase() })} 
-                            placeholder="Opcional: Serie/MAC del Router Secundario"
-                            style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #475569', background: '#0f172a', color: '#e2e8f0', fontSize: '0.85rem', fontWeight: 700, boxSizing: 'border-box' }}
-                          />
-
-
-
-
-
-                          {/* Tipo de Conexión Mesh */}
-                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                            <div>
-                              <label style={{ fontWeight: 700, fontSize: '0.78rem', color: '#94a3b8', display: 'block', marginBottom: '4px' }}>Tipo de Conexión:</label>
-                              <select 
-                                value={activeFormState.tipo_mesh || 'CABLEADO'} 
-                                onChange={(e) => updateFormState(activeVisita.id_visita, { tipo_mesh: e.target.value })} 
-                                style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1px solid #475569', background: '#1e293b', color: 'white', fontSize: '0.8rem' }}
-                              >
-                                <option value="CABLEADO">🔌 CABLEADO</option>
-                                <option value="INALAMBRICO (MESH)">📶 INALÁMBRICO (MESH)</option>
-                                <option value="REDES DISTINTAS (AP)">🔀 REDES DISTINTAS (AP)</option>
-                              </select>
-                            </div>
-                            <div>
-                              <label style={{ fontWeight: 700, fontSize: '0.78rem', color: '#94a3b8', display: 'block', marginBottom: '4px' }}>Cantidad Total Routers:</label>
-                              <input 
-                                type="number" 
-                                min="1" 
-                                max="10" 
-                                value={activeFormState.cantidad_routers || 2} 
-                                onChange={(e) => updateFormState(activeVisita.id_visita, { cantidad_routers: parseInt(e.target.value) || 1 })} 
-                                style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1px solid #475569', background: '#1e293b', color: 'white', fontSize: '0.8rem', textAlign: 'center', boxSizing: 'border-box' }}
-                              />
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* --- SECCIÓN INTELIGENTE: EQUIPOS RETIRADOS (CAMBIO / REEMPLAZO) --- */}
-                      <div style={{ background: 'rgba(239, 68, 68, 0.05)', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '12px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '4px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '8px' }}>
-                          <h6 style={{ margin: 0, fontSize: '0.86rem', fontWeight: 850, color: '#f87171', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <i className="fa-solid fa-box-archive"></i> ¿Hubo Retiro o Reemplazo de Equipos?
-                          </h6>
-                          <span style={{ fontSize: '0.7rem', color: '#94a3b8', fontWeight: 600 }}>Pasan a tu custodia móvil</span>
-                        </div>
-
-                        {/* Checkbox Retiro ONU */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '0.84rem', fontWeight: 800, color: activeFormState.hubo_cambio_onu ? '#fca5a5' : '#cbd5e1' }}>
-                            <input 
-                              type="checkbox"
-                              checked={!!activeFormState.hubo_cambio_onu}
-                              onChange={(e) => updateFormState(activeVisita.id_visita, { 
-                                hubo_cambio_onu: e.target.checked,
-                                sn_retirado_onu: e.target.checked ? (activeFormState.sn_retirado_onu || activeVisita.numero_serie || '') : ''
-                              })}
-                              style={{ width: '16px', height: '16px', accentColor: '#ef4444', cursor: 'pointer' }}
-                            />
-                            📦 Se retiró una ONT / ONU anterior de este domicilio
-                          </label>
-
-                          {activeFormState.hubo_cambio_onu && (
-                            <div style={{ background: 'rgba(15, 23, 42, 0.7)', border: '1px solid rgba(239, 68, 68, 0.25)', borderRadius: '10px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px', marginLeft: '6px' }}>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                                <label style={{ fontWeight: 700, fontSize: '0.78rem', color: '#fca5a5', margin: 0 }}>
-                                  Serie (SN) ONU Retirada {activeVisita.numero_serie ? `[Anterior: ${activeVisita.numero_serie}]` : ''}:
-                                </label>
-                                <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                                  <button
-                                    type="button"
-                                    onClick={() => abrirEscanerEnVivo(activeVisita.id_visita, 'sn_retirado_onu', true, 'Escanear ONU Retirada')}
-                                    style={{ background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)', color: 'white', border: 'none', padding: '5px 10px', borderRadius: '6px', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px' }}
-                                  >
-                                    <i className="fa-solid fa-camera"></i> 📷 Cámara
-                                  </button>
-                                  <label style={{ background: 'rgba(255,255,255,0.08)', color: '#94a3b8', border: '1px solid rgba(255,255,255,0.15)', padding: '4px 8px', borderRadius: '6px', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                    <i className="fa-solid fa-images"></i> Foto
-                                    <input 
-                                      type="file" 
-                                      accept="image/*" 
-                                      style={{ display: 'none' }}
-                                      onChange={(e) => {
-                                        if (e.target.files && e.target.files[0]) {
-                                          procesarFotoBarcodeParaCampo(e.target.files[0], activeVisita.id_visita, 'sn_retirado_onu', true);
-                                        }
-                                      }}
-                                    />
-                                  </label>
-                                </div>
-                              </div>
-                              <input 
-                                type="text"
-                                value={activeFormState.sn_retirado_onu || ''}
-                                onChange={(e) => updateFormState(activeVisita.id_visita, { sn_retirado_onu: e.target.value })}
-                                onBlur={(e) => {
-                                  if (e.target.value) {
-                                    updateFormState(activeVisita.id_visita, { sn_retirado_onu: normalizarGponSn(e.target.value) });
-                                  }
-                                }}
-                                placeholder="SN de la ONU que retiras"
-                                style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #ef4444', background: '#0f172a', color: '#fca5a5', fontSize: '0.85rem', fontWeight: 800, boxSizing: 'border-box' }}
-                              />
-
-                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                                <div>
-                                  <label style={{ fontWeight: 700, fontSize: '0.76rem', color: '#94a3b8', display: 'block', marginBottom: '4px' }}>Motivo de Retiro / Estado:</label>
-                                  <select
-                                    value={activeFormState.motivo_retiro_onu || 'DANADO_FALLA'}
-                                    onChange={(e) => updateFormState(activeVisita.id_visita, { motivo_retiro_onu: e.target.value })}
-                                    style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1px solid #475569', background: '#1e293b', color: 'white', fontSize: '0.8rem' }}
-                                  >
-                                    <option value="DANADO_FALLA">⚡ Dañado / Falla / Rayo (Garantía)</option>
-                                    <option value="REEMPLAZO_UPGRADE">🔄 Operativo / Reemplazo (Reutilizable)</option>
-                                    <option value="DANADO_CLIENTE">💧 Dañado por Cliente (Agua/Golpe)</option>
-                                    <option value="OTRO">❓ Otro Motivo</option>
-                                  </select>
-                                </div>
-                                <div>
-                                  <label style={{ fontWeight: 700, fontSize: '0.76rem', color: '#94a3b8', display: 'block', marginBottom: '4px' }}>Detalle / Observación:</label>
-                                  <input 
-                                    type="text"
-                                    value={activeFormState.obs_retiro_onu || ''}
-                                    onChange={(e) => updateFormState(activeVisita.id_visita, { obs_retiro_onu: e.target.value })}
-                                    placeholder="Ej. No enciende / Puerto PON quemado"
-                                    style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1px solid #475569', background: '#1e293b', color: 'white', fontSize: '0.8rem', boxSizing: 'border-box' }}
-                                  />
-                                </div>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Checkbox Retiro Router */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '10px' }}>
-                          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '0.84rem', fontWeight: 800, color: activeFormState.hubo_cambio_router ? '#fca5a5' : '#cbd5e1' }}>
-                            <input 
-                              type="checkbox"
-                              checked={!!activeFormState.hubo_cambio_router}
-                              onChange={(e) => updateFormState(activeVisita.id_visita, { 
-                                hubo_cambio_router: e.target.checked,
-                                sn_retirado_router: e.target.checked ? (activeFormState.sn_retirado_router || activeVisita.numero_serie_router || '') : ''
-                              })}
-                              style={{ width: '16px', height: '16px', accentColor: '#ef4444', cursor: 'pointer' }}
-                            />
-                            📦 Se retiró un Router anterior de este domicilio
-                          </label>
-
-                          {activeFormState.hubo_cambio_router && (
-                            <div style={{ background: 'rgba(15, 23, 42, 0.7)', border: '1px solid rgba(239, 68, 68, 0.25)', borderRadius: '10px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px', marginLeft: '6px' }}>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                                <label style={{ fontWeight: 700, fontSize: '0.78rem', color: '#fca5a5', margin: 0 }}>
-                                  Serie (SN / MAC) Router Retirado {activeVisita.numero_serie_router ? `[Anterior: ${activeVisita.numero_serie_router}]` : ''}:
-                                </label>
-                                <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                                  <button
-                                    type="button"
-                                    onClick={() => abrirEscanerEnVivo(activeVisita.id_visita, 'sn_retirado_router', false, 'Escanear Router Retirado')}
-                                    style={{ background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)', color: 'white', border: 'none', padding: '5px 10px', borderRadius: '6px', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px' }}
-                                  >
-                                    <i className="fa-solid fa-camera"></i> 📷 Cámara
-                                  </button>
-                                  <label style={{ background: 'rgba(255,255,255,0.08)', color: '#94a3b8', border: '1px solid rgba(255,255,255,0.15)', padding: '4px 8px', borderRadius: '6px', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                    <i className="fa-solid fa-images"></i> Foto
-                                    <input 
-                                      type="file" 
-                                      accept="image/*" 
-                                      style={{ display: 'none' }}
-                                      onChange={(e) => {
-                                        if (e.target.files && e.target.files[0]) {
-                                          procesarFotoBarcodeParaCampo(e.target.files[0], activeVisita.id_visita, 'sn_retirado_router', false);
-                                        }
-                                      }}
-                                    />
-                                  </label>
-                                </div>
-                              </div>
-                              <input 
-                                type="text"
-                                value={activeFormState.sn_retirado_router || ''}
-                                onChange={(e) => updateFormState(activeVisita.id_visita, { sn_retirado_router: e.target.value.toUpperCase() })}
-                                placeholder="SN / MAC del Router que retiras"
-                                style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #ef4444', background: '#0f172a', color: '#fca5a5', fontSize: '0.85rem', fontWeight: 800, boxSizing: 'border-box' }}
-                              />
-
-                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                                <div>
-                                  <label style={{ fontWeight: 700, fontSize: '0.76rem', color: '#94a3b8', display: 'block', marginBottom: '4px' }}>Motivo de Retiro / Estado:</label>
-                                  <select
-                                    value={activeFormState.motivo_retiro_router || 'DANADO_FALLA'}
-                                    onChange={(e) => updateFormState(activeVisita.id_visita, { motivo_retiro_router: e.target.value })}
-                                    style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1px solid #475569', background: '#1e293b', color: 'white', fontSize: '0.8rem' }}
-                                  >
-                                    <option value="DANADO_FALLA">⚡ Dañado / No Enciende (Garantía)</option>
-                                    <option value="REEMPLAZO_UPGRADE">🔄 Operativo / Reemplazo (Reutilizable)</option>
-                                    <option value="DANADO_CLIENTE">💧 Dañado por Cliente (Agua/Golpe)</option>
-                                    <option value="OTRO">❓ Otro Motivo</option>
-                                  </select>
-                                </div>
-                                <div>
-                                  <label style={{ fontWeight: 700, fontSize: '0.76rem', color: '#94a3b8', display: 'block', marginBottom: '4px' }}>Detalle / Observación:</label>
-                                  <input 
-                                    type="text"
-                                    value={activeFormState.obs_retiro_router || ''}
-                                    onChange={(e) => updateFormState(activeVisita.id_visita, { obs_retiro_router: e.target.value })}
-                                    placeholder="Ej. Reemplazado por Gigabit / Falla Wi-Fi"
-                                    style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1px solid #475569', background: '#1e293b', color: 'white', fontSize: '0.8rem', boxSizing: 'border-box' }}
-                                  />
-                                </div>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                    </div>
-
-                    {/* Materials utilized list */}
-                    <div style={{ background: '#1e293b', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '10px', padding: '14px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '8px', marginBottom: '10px' }}>
-                        <h6 style={{ margin: 0, fontSize: '0.82rem', fontWeight: 800, color: '#f8fafc' }}>🛠️ Materiales Utilizados</h6>
-                        <button 
-                          type="button" 
-                          onClick={() => addMaterialRow(activeVisita.id_visita)} 
-                          style={{ padding: '4px 10px', fontSize: '0.72rem', background: '#38bdf8', color: '#0f172a', border: 'none', borderRadius: '6px', fontWeight: 850, cursor: 'pointer' }}
-                        >
-                          <i className="fa-solid fa-plus"></i> Añadir
-                        </button>
-                      </div>
-                      
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        {activeFormState.materiales.length === 0 ? (
-                          <p style={{ margin: 0, fontSize: '0.78rem', color: '#94a3b8', textAlign: 'center' }}>Ningún material utilizado.</p>
-                        ) : (
-                          activeFormState.materiales.map((mat, idx) => {
-                            const matEnBuseta = (inventarioVehiculoData.materiales || []).find(m => String(m.id_material) === String(mat.id_material));
-                            const maxDisp = matEnBuseta ? (matEnBuseta.cantidad_disponible || 0) : 0;
-                            const superaStock = maxDisp > 0 && Number(mat.cantidad) > maxDisp;
-                            return (
-                              <div key={idx} style={{ display: 'flex', flexDirection: 'column', gap: '4px', background: 'rgba(15, 23, 42, 0.45)', padding: '6px 8px', borderRadius: '8px', border: superaStock ? '1px solid #ef4444' : '1px solid rgba(255,255,255,0.06)' }}>
-                                <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                                  <select 
-                                    value={mat.id_material} 
-                                    onChange={(e) => updateMaterialRow(activeVisita.id_visita, idx, { id_material: e.target.value })} 
-                                    style={{ flex: 1, padding: '7px 8px', borderRadius: '6px', background: '#0f172a', color: 'white', border: '1px solid #475569', fontSize: '0.78rem' }}
-                                  >
-                                    {(inventarioVehiculoData.materiales || []).filter(m => (m.cantidad_disponible || 0) > 0).length > 0 ? (
-                                      (inventarioVehiculoData.materiales || [])
-                                        .filter(m => (m.cantidad_disponible || 0) > 0 || String(m.id_material) === String(mat.id_material))
-                                        .map((m) => (
-                                          <option key={`veh-${m.id_material}`} value={m.id_material}>
-                                            🚐 {m.nombre_material} (En buseta: {m.cantidad_disponible} {m.unidad_medida})
-                                          </option>
-                                        ))
-                                    ) : (
-                                      <option value="">⚠️ Sin materiales asignados en tu buseta</option>
-                                    )}
-                                  </select>
-                                  <input 
-                                    type="number" 
-                                    value={mat.cantidad} 
-                                    onChange={(e) => updateMaterialRow(activeVisita.id_visita, idx, { cantidad: e.target.value })} 
-                                    min="1" 
-                                    max={maxDisp > 0 ? maxDisp : undefined}
-                                    style={{ width: '60px', padding: '7px 4px', borderRadius: '6px', background: '#0f172a', color: superaStock ? '#ef4444' : 'white', border: superaStock ? '1px solid #ef4444' : '1px solid #475569', fontSize: '0.78rem', textAlign: 'center', fontWeight: 'bold' }} 
-                                  />
-                                  <button 
-                                    type="button" 
-                                    onClick={() => removeMaterialRow(activeVisita.id_visita, idx)} 
-                                    style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '1.1rem', padding: '0 4px' }}
-                                    title="Quitar material"
-                                  >
-                                    &times;
-                                  </button>
-                                </div>
-                                {superaStock && (
-                                  <div style={{ color: '#f87171', fontSize: '0.72rem', fontWeight: 700 }}>
-                                    ⚠️ Cantidad ({mat.cantidad}) supera el stock en tu buseta ({maxDisp})
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Joint Router & ONU check */}
-                    <div style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '8px', padding: '12px' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, color: '#38bdf8', fontSize: '0.8rem', cursor: 'pointer' }}>
-                        <input 
-                          type="checkbox" 
-                          checked={activeFormState.equipos_juntos} 
-                          onChange={(e) => updateFormState(activeVisita.id_visita, { equipos_juntos: e.target.checked })} 
-                          style={{ margin: 0, transform: 'scale(1.15)' }} 
-                        />
-                        <span>¿ONU y Router quedaron juntos?</span>
-                      </label>
-                    </div>
-
-                    {/* Photo Captures Box */}
-                    <div style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '8px', padding: '12px' }}>
-                      <strong style={{ fontWeight: 700, fontSize: '0.82rem', display: 'block', marginBottom: '8px', color: '#94a3b8' }}>📷 Evidencia Fotográfica:</strong>
-                      
-                      {activeFormState.equipos_juntos ? (
-                        <div style={{ marginBottom: '10px' }}>
-                          <label style={{ fontSize: '0.75rem', color: '#cbd5e1', display: 'block', marginBottom: '4px' }}>Foto conjunta de ONU y Router:</label>
-                          <label style={{ width: '100%', background: 'rgba(255,255,255,0.06)', color: '#f8fafc', border: '1px solid #475569', padding: '8px 12px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 800, textAlign: 'center', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', boxSizing: 'border-box' }}>
-                            <i className="fa-solid fa-images" style={{ color: '#38bdf8' }}></i> Seleccionar Foto (Galería)
-                            <input 
-                              type="file" 
-                              accept="image/*" 
-                              onChange={(e) => comprimirYConvertirFoto(activeVisita.id_visita, e.target, 'foto_equipos', 'preview-foto-conjunta')} 
-                              style={{ display: 'none' }}
-                            />
-                          </label>
-                          <div style={{ marginTop: '8px', textAlign: 'center' }}>
-                            <img id="preview-foto-conjunta" style={{ maxWidth: '100%', maxHeight: '110px', display: activeFormState.foto_equipos_base64 ? 'block' : 'none', borderRadius: '6px', margin: '0 auto', border: '1px solid #475569' }} src={activeFormState.foto_equipos_base64} alt="Preview" />
-                          </div>
-                        </div>
-                      ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                          <div>
-                            <label style={{ fontSize: '0.75rem', color: '#cbd5e1', display: 'block', marginBottom: '4px' }}>Foto de ONU:</label>
-                            <label style={{ width: '100%', background: 'rgba(255,255,255,0.06)', color: '#f8fafc', border: '1px solid #475569', padding: '8px 12px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 800, textAlign: 'center', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', boxSizing: 'border-box' }}>
-                              <i className="fa-solid fa-images" style={{ color: '#38bdf8' }}></i> Seleccionar Foto ONU (Galería)
-                              <input 
-                                type="file" 
-                                accept="image/*" 
-                                onChange={(e) => comprimirYConvertirFoto(activeVisita.id_visita, e.target, 'foto_equipos', 'preview-foto-onu')} 
-                                style={{ display: 'none' }}
-                              />
-                            </label>
-                            <div style={{ marginTop: '6px', textAlign: 'center' }}>
-                              <img id="preview-foto-onu" style={{ maxWidth: '100%', maxHeight: '100px', display: activeFormState.foto_equipos_base64 ? 'block' : 'none', borderRadius: '6px', margin: '0 auto', border: '1px solid #475569' }} src={activeFormState.foto_equipos_base64} alt="ONU Preview" />
-                            </div>
-                          </div>
-                          <div>
-                            <label style={{ fontSize: '0.75rem', color: '#cbd5e1', display: 'block', marginBottom: '4px' }}>Foto de Router:</label>
-                            <label style={{ width: '100%', background: 'rgba(255,255,255,0.06)', color: '#f8fafc', border: '1px solid #475569', padding: '8px 12px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 800, textAlign: 'center', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', boxSizing: 'border-box' }}>
-                              <i className="fa-solid fa-images" style={{ color: '#38bdf8' }}></i> Seleccionar Foto Router (Galería)
-                              <input 
-                                type="file" 
-                                accept="image/*" 
-                                onChange={(e) => comprimirYConvertirFoto(activeVisita.id_visita, e.target, 'foto_equipos_2', 'preview-foto-router')} 
-                                style={{ display: 'none' }}
-                              />
-                            </label>
-                            <div style={{ marginTop: '6px', textAlign: 'center' }}>
-                              <img id="preview-foto-router" style={{ maxWidth: '100%', maxHeight: '100px', display: activeFormState.foto_equipos_2_base64 ? 'block' : 'none', borderRadius: '6px', margin: '0 auto', border: '1px solid #475569' }} src={activeFormState.foto_equipos_2_base64} alt="Router Preview" />
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Optional extra photos */}
-                      <div style={{ marginTop: '12px', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '8px' }}>
-                        <span style={{ fontSize: '0.72rem', color: '#94a3b8', display: 'block', marginBottom: '6px', fontWeight: 700 }}>📷 Fotos Adicionales (Opcional - Máx 4):</span>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
-                          {[1, 2, 3, 4].map(idx => (
-                            <div key={idx} style={{ background: 'rgba(0,0,0,0.15)', padding: '6px', borderRadius: '6px', textAlign: 'center' }}>
-                              <label style={{ fontSize: '0.65rem', color: '#cbd5e1', display: 'block', marginBottom: '2px', fontWeight: 800 }}>Extra {idx}:</label>
-                              <label style={{ display: 'block', background: 'rgba(255,255,255,0.06)', color: '#cbd5e1', border: '1px solid #475569', padding: '6px 4px', borderRadius: '6px', fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer', textAlign: 'center' }}>
-                                <i className="fa-solid fa-images" style={{ color: '#38bdf8' }}></i> Galería
-                                <input 
-                                  type="file" 
-                                  accept="image/*" 
-                                  onChange={(e) => comprimirYConvertirFoto(activeVisita.id_visita, e.target, `foto_extra_${idx}`, `preview-foto-extra-${idx}`)} 
-                                  style={{ display: 'none' }} 
-                                />
-                              </label>
-                              <img id={`preview-foto-extra-${idx}`} style={{ display: activeFormState[`foto_extra_${idx}_base64`] ? 'block' : 'none', maxHeight: '50px', maxWidth: '100%', borderRadius: '4px', margin: '4px auto' }} src={activeFormState[`foto_extra_${idx}_base64`]} alt="" />
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-
-
-
-
-                    {/* Client Conformity Signature Method */}
-                    <div style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '8px', padding: '12px' }}>
-                      <strong style={{ fontWeight: 700, fontSize: '0.82rem', display: 'block', marginBottom: '8px', color: '#94a3b8' }}>✍️ Firma de Conformidad:</strong>
-                      
-                      <select 
-                        value={activeFormState.metodo_firma} 
-                        onChange={(e) => updateFormState(activeVisita.id_visita, { metodo_firma: e.target.value, firma_recibida: '0', firma_cliente_base64: '' })} 
-                        style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #475569', background: '#1e293b', color: '#f8fafc', fontSize: '0.82rem', marginBottom: '12px' }}
-                      >
-                        <option value="REMOTA">Firma Remota (QR o WhatsApp)</option>
-                        <option value="DIRECTA">Firma Directa en Celular del Técnico</option>
-                        <option value="SIN_FIRMA">Finalizar sin Firma (Cliente Ausente / Externo)</option>
-                      </select>
-
-                      {/* 1. Remote Signature Option */}
-                      {activeFormState.metodo_firma === 'REMOTA' && (
-                        <div>
-                          {activeFormState.firma_recibida === '1' ? (
-                            <div style={{ background: 'rgba(16,185,129,0.1)', border: '1px solid #10b981', color: '#10b981', padding: '10px', borderRadius: '6px', fontSize: '0.8rem', textAlign: 'center', fontWeight: 800, marginBottom: '10px' }}>
-                              <i className="fa-solid fa-circle-check"></i> ¡Firma recibida exitosamente!
-                            </div>
-                          ) : (
-                            <div style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid #f59e0b', color: '#f59e0b', padding: '10px', borderRadius: '6px', fontSize: '0.8rem', textAlign: 'center', fontWeight: 800, marginBottom: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
-                              <i className="fa-solid fa-circle-notch fa-spin"></i> Esperando firma remota del cliente...
-                            </div>
-                          )}
-
-                          <div style={{ display: 'flex', gap: '8px' }}>
-                            <button 
-                              type="button" 
-                              onClick={() => enviarLinkFirmaWhatsApp(activeVisita.telefonos, tecnicoRealName, activeVisita.token_rastreo, activeVisita.id_visita)} 
-                              style={{ flex: 1, padding: '9px', borderRadius: '6px', border: 'none', background: '#25d366', color: 'white', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
-                            >
-                              <i className="fa-brands fa-whatsapp"></i> WhatsApp
-                            </button>
-                            <button 
-                              type="button" 
-                              onClick={() => mostrarQRDeFirma(activeVisita.token_rastreo, activeVisita.cliente, activeVisita.id_visita)} 
-                              style={{ flex: 1, padding: '9px', borderRadius: '6px', border: 'none', background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)', color: 'white', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}
-                            >
-                              <i className="fa-solid fa-qrcode"></i> Mostrar QR
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* 2. Direct Signature Option (Canvas) */}
-                      {activeFormState.metodo_firma === 'DIRECTA' && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                          <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Dibuje la firma del cliente abajo:</span>
-                          
-                          <div className="firma-canvas-container" style={{ background: '#fafafa', borderRadius: '8px', border: '1px solid #cbd5e1', overflow: 'hidden', touchAction: 'none', overscrollBehavior: 'none' }}>
-                            <canvas 
-                              ref={canvasRef} 
-                              width={320} 
-                              height={150} 
-                              onMouseDown={startSignatureDrawing}
-                              onMouseMove={drawSignatureLine}
-                              onMouseUp={stopSignatureDrawing}
-                              onMouseLeave={stopSignatureDrawing}
-                              style={{ display: 'block', width: '100%', height: '150px', cursor: 'crosshair', touchAction: 'none', overscrollBehavior: 'none' }}
-                            />
-                          </div>
-                          
-                          {activeFormState.firma_recibida === '1' && (
-                            <div style={{ color: '#10b981', fontSize: '0.75rem', fontWeight: 800, textAlign: 'center' }}>
-                              ✓ Firma guardada localmente
-                            </div>
-                          )}
-
-                          <div style={{ display: 'flex', gap: '8px' }}>
-                            <button 
-                              type="button" 
-                              onClick={() => limpiarCanvasFirma(activeVisita.id_visita)} 
-                              style={{ flex: 1, padding: '8px', borderRadius: '6px', border: '1px solid #475569', background: 'transparent', color: '#cbd5e1', fontWeight: 700, fontSize: '0.75rem', cursor: 'pointer' }}
-                            >
-                              Limpiar
-                            </button>
-                            <button 
-                              type="button" 
-                              onClick={() => guardarFirmaDirecta(activeVisita.id_visita)} 
-                              style={{ flex: 1, padding: '8px', borderRadius: '6px', border: 'none', background: '#10b981', color: 'white', fontWeight: 800, fontSize: '0.75rem', cursor: 'pointer' }}
-                            >
-                              Guardar Firma
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* 3. Close without signature reason dropdown */}
-                      {activeFormState.metodo_firma === 'SIN_FIRMA' && (
-                        <div>
-                          <label style={{ fontSize: '0.75rem', color: '#cbd5e1', display: 'block', marginBottom: '4px' }}>Motivo de cierre sin firma:</label>
-                          <select 
-                            value={activeFormState.motivo_sin_firma} 
-                            onChange={(e) => updateFormState(activeVisita.id_visita, { motivo_sin_firma: e.target.value })} 
-                            style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #475569', background: '#0f172a', color: 'white', fontSize: '0.78rem' }}
-                          >
-                            <option value="TRABAJO_EXTERNO">Trabajo Externo (NAP / Poste)</option>
-                            <option value="CLIENTE_AUSENTE">Cliente Ausente / No contesta</option>
-                            <option value="SOPORTE_REMOTO">Soporte Lógico Remoto</option>
-                            <option value="TERCERA_EDAD_DISCAPACIDAD_SIN_FIRMA">Cliente de Tercera Edad (No puede firmar)</option>
-                            <option value="OTROS">Otros motivos (especificar en obs.)</option>
-                          </select>
-                        </div>
-                      )}
-
-                    </div>
-
-                    {/* GPS closure Coordinates capture */}
-                    <div>
-                      <label style={{ fontWeight: 700, fontSize: '0.82rem', display: 'block', marginBottom: '6px', color: '#94a3b8' }}>Coordenadas de Cierre (GPS):</label>
-                      <input 
-                        type="text" 
-                        value={activeFormState.coordenadas_tecnico} 
-                        readOnly 
-                        required 
-                        placeholder="Ubicación GPS pendiente" 
-                        style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #475569', background: '#334155', color: 'white', fontSize: '0.85rem', textAlign: 'center', fontWeight: 'bold', outline: 'none', boxSizing: 'border-box' }} 
-                      />
-                      <button 
-                        type="button" 
-                        onClick={() => captureGPSCoordinates(activeVisita.id_visita)} 
-                        style={{ width: '100%', padding: '10px', marginTop: '8px', borderRadius: '8px', border: 'none', background: '#475569', color: 'white', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
-                      >
-                        <i className="fa-solid fa-location-crosshairs"></i> Capturar Mi Ubicación Actual
-                      </button>
-                    </div>
-
-                    {/* Finalize submit buttons */}
-                    <div style={{ marginTop: '10px' }}>
-                      <button 
-                        type="submit" 
-                        disabled={isFinalizing}
-                        style={{ 
-                          width: '100%', 
-                          padding: '14px', 
-                          borderRadius: '12px', 
-                          border: 'none', 
-                          background: isFinalizing ? '#64748b' : 'linear-gradient(135deg, #10b981 0%, #059669 100%)', 
-                          color: 'white', 
-                          fontWeight: 900, 
-                          fontSize: '1rem', 
-                          cursor: isFinalizing ? 'not-allowed' : 'pointer', 
-                          display: 'flex', 
-                          alignItems: 'center', 
-                          justifyContent: 'center', 
-                          gap: '8px', 
-                          boxShadow: isFinalizing ? 'none' : '0 4px 12px rgba(16, 185, 129, 0.25)',
-                          opacity: isFinalizing ? 0.75 : 1
-                        }}
-                      >
-                        {isFinalizing ? (
-                          <>
-                            <i className="fa-solid fa-circle-notch fa-spin"></i> Guardando y procesando evidencias...
-                          </>
-                        ) : (
-                          <>
-                            <i className="fa-solid fa-circle-check"></i> Guardar y Finalizar Visita
-                          </>
-                        )}
-                      </button>
-                      
-                      <button 
-                        type="button" 
-                        onClick={() => {
-                          setPosponerVisitaId(activeVisita.id_visita);
-                          setMotivoPosponer('Cliente ausente');
-                          setMotivoPosponerOtro('');
-                          setShowPosponerModal(true);
-                        }} 
-                        style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #475569', background: 'transparent', color: '#cbd5e1', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', marginTop: '10px' }}
-                      >
-                        <i className="fa-solid fa-clock"></i> Posponer para más tarde hoy
-                      </button>
-                    </div>
-
-                  </form>
+                  <ChecklistTecnicoModulo
+                    activeVisita={activeVisita}
+                    activeFormState={activeFormState}
+                    updateFormState={updateFormState}
+                    onSwitchModule={handleSwitchModule}
+                    draftSyncStatus={draftSyncStatus}
+                    configOperativa={configOperativa}
+                    inventarioVehiculoData={inventarioVehiculoData}
+                    catalogoOnt={catalogoOnt}
+                    catalogoRouter={catalogoRouter}
+                    soluciones={soluciones}
+                    oltResult={oltResult}
+                    tecnicoRealName={tecnicoRealName}
+                    token={token}
+                    isFinalizing={isFinalizing}
+                    normalizarGponSn={normalizarGponSn}
+                    setModalSelectorEquipo={setModalSelectorEquipo}
+                    abrirEscanerEnVivo={abrirEscanerEnVivo}
+                    procesarFotoBarcodeParaCampo={procesarFotoBarcodeParaCampo}
+                    addMaterialRowWithId={addMaterialRowWithId}
+                    removeMaterialRow={removeMaterialRow}
+                    updateMaterialRow={updateMaterialRow}
+                    comprimirYConvertirFoto={comprimirYConvertirFoto}
+                    enviarLinkFirmaWhatsApp={enviarLinkFirmaWhatsApp}
+                    mostrarQRDeFirma={mostrarQRDeFirma}
+                    canvasRef={canvasRef}
+                    startSignatureDrawing={startSignatureDrawing}
+                    drawSignatureLine={drawSignatureLine}
+                    stopSignatureDrawing={stopSignatureDrawing}
+                    limpiarCanvasFirma={limpiarCanvasFirma}
+                    guardarFirmaDirecta={guardarFirmaDirecta}
+                    captureGPSCoordinates={captureGPSCoordinates}
+                    handleFinalizeSubmit={handleFinalizeSubmit}
+                    onOpenPosponer={(vid) => {
+                      setPosponerVisitaId(vid);
+                      setMotivoPosponer('Cliente ausente');
+                      setMotivoPosponerOtro('');
+                      setShowPosponerModal(true);
+                    }}
+                    onOpenSmartOLTTab={() => setActiveSubTab('tab-nodo')}
+                  />
                 )}
 
                 {/* 4. FINALIZADA STATE: RESUMEN COMPLETO DE LA VISITA */}
@@ -4819,6 +4277,28 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
                           <span>Buseta: <strong style={{ color: '#38bdf8' }}>{activeVisita.placa_cierre}</strong></span>
                         )}
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => setChecklistEnvioModal({ visita: activeVisita, esPostCierre: false })}
+                        style={{
+                          marginTop: '6px',
+                          width: '100%',
+                          padding: '10px 14px',
+                          borderRadius: '10px',
+                          border: '1px solid #dc2626',
+                          background: 'linear-gradient(135deg, #111827 0%, #b91c1c 100%)',
+                          color: '#ffffff',
+                          fontWeight: 900,
+                          fontSize: '0.84rem',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '8px',
+                        }}
+                      >
+                        <i className="fa-solid fa-file-pdf"></i> Descargar Checklist PDF / Enviar al Cliente
+                      </button>
                     </div>
 
                     {/* Card 1: Tiempos de Visita */}
@@ -6140,6 +5620,16 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
         titulo={`Firma de Recepción: ${selectedReqParaFirmar?.numero_solicitud || ''}`}
         subtitulo={`Confirmo la entrega y recepción física de los materiales aprobados para el vehículo ${selectedReqParaFirmar?.placa_vehiculo || ''}`}
       />
+
+      {checklistEnvioModal && (
+        <ChecklistEnvioClienteModal
+          visita={checklistEnvioModal.visita}
+          token={token}
+          tecnicoNombre={tecnicoRealName}
+          esPostCierre={checklistEnvioModal.esPostCierre}
+          onClose={() => setChecklistEnvioModal(null)}
+        />
+      )}
 
     </div>
   );

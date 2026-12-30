@@ -105,15 +105,6 @@ def inject_version():
         latest_app_version_name=latest_name
     )
 
-@app.route('/api/app/version')
-def app_version_api():
-    latest_code, latest_name = get_app_version()
-    return jsonify({
-        "versionCode": latest_code,
-        "versionName": latest_name,
-        "url": request.host_url + "static/app/futurity_atlas.apk"
-    })
-
 # --- FILTROS ---
 @app.template_filter('minutos_a_hora')
 def minutos_a_hora(minutos):

@@ -8,7 +8,12 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -22,7 +27,19 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.Toast;
+import android.content.SharedPreferences;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.os.Handler;
+import android.text.InputType;
+import android.view.View;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
@@ -58,6 +75,77 @@ public class MainActivity extends AppCompatActivity {
     private FusedLocationProviderClient fusedLocationClient;
     private SwipeRefreshLayout swipeRefreshLayout;
     private ValueCallback<Uri[]> uploadMessage;
+    private Button btnDevServer;
+
+    // Sensores de movimiento y muestreo WiFi por zona (sin ARCore ni fotos)
+    private SensorManager sensorManager;
+    private Sensor accelSensor;
+    private Sensor linearAccelSensor;
+    private Sensor stepDetectorSensor;
+    private int stepsAccelSinceLast = 0;
+    private int stepsHardwareSinceLast = 0;
+    private double motionScoreSinceLast = 0.0;
+    private long lastStepPeakMs = 0L;
+    private long lastWifiMeasurementMs = 0L;
+    private final float[] gravityEst = new float[]{0f, 0f, 9.81f};
+    private boolean hasGravityInit = false;
+    private final Handler wifiScanHandler = new Handler(Looper.getMainLooper());
+    private Runnable activeWifiScanRunnable = null;
+    private boolean devUrlPromptShownOnBoot = false;
+
+    private final SensorEventListener motionSensorListener = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            if (event == null || event.sensor == null) return;
+            int type = event.sensor.getType();
+            long now = System.currentTimeMillis();
+            if (type == Sensor.TYPE_STEP_DETECTOR) {
+                stepsHardwareSinceLast += 1;
+                motionScoreSinceLast += 2.5;
+                return;
+            }
+            if (type == Sensor.TYPE_LINEAR_ACCELERATION) {
+                double mag = Math.sqrt(
+                    event.values[0] * event.values[0] +
+                    event.values[1] * event.values[1] +
+                    event.values[2] * event.values[2]
+                );
+                if (mag > 1.25) {
+                    motionScoreSinceLast += Math.min(mag, 6.0) * 0.25;
+                    if (now - lastStepPeakMs >= 360) {
+                        stepsAccelSinceLast += 1;
+                        lastStepPeakMs = now;
+                    }
+                }
+            } else if (type == Sensor.TYPE_ACCELEROMETER && linearAccelSensor == null) {
+                final float alpha = 0.8f;
+                if (!hasGravityInit) {
+                    gravityEst[0] = event.values[0];
+                    gravityEst[1] = event.values[1];
+                    gravityEst[2] = event.values[2];
+                    hasGravityInit = true;
+                } else {
+                    gravityEst[0] = alpha * gravityEst[0] + (1 - alpha) * event.values[0];
+                    gravityEst[1] = alpha * gravityEst[1] + (1 - alpha) * event.values[1];
+                    gravityEst[2] = alpha * gravityEst[2] + (1 - alpha) * event.values[2];
+                }
+                float lx = event.values[0] - gravityEst[0];
+                float ly = event.values[1] - gravityEst[1];
+                float lz = event.values[2] - gravityEst[2];
+                double mag = Math.sqrt(lx * lx + ly * ly + lz * lz);
+                if (mag > 1.35) {
+                    motionScoreSinceLast += Math.min(mag, 6.0) * 0.25;
+                    if (now - lastStepPeakMs >= 360) {
+                        stepsAccelSinceLast += 1;
+                        lastStepPeakMs = now;
+                    }
+                }
+            }
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -90,9 +178,115 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        String url = getString(R.string.server_url);
+        String url = getActiveServerUrl();
         Log.i(TAG, "Loading URL: " + url);
-        webView.loadUrl(url);
+        setupDevServerButton();
+        initMotionSensors();
+        if (BuildConfig.IS_DEV_BUILD && !hasSavedDevServerUrl() && !devUrlPromptShownOnBoot) {
+            devUrlPromptShownOnBoot = true;
+            webView.postDelayed(() -> showDevServerUrlDialog(true), 400);
+        } else {
+            webView.loadUrl(url);
+        }
+    }
+
+    private SharedPreferences getDevPrefs() {
+        return getSharedPreferences("futurity_dev_prefs", MODE_PRIVATE);
+    }
+
+    private boolean hasSavedDevServerUrl() {
+        String saved = getDevPrefs().getString("dev_server_url", "");
+        return saved != null && !saved.trim().isEmpty();
+    }
+
+    private String getActiveServerUrl() {
+        if (BuildConfig.IS_DEV_BUILD) {
+            String saved = getDevPrefs().getString("dev_server_url", "");
+            if (saved != null && !saved.trim().isEmpty()) {
+                return saved.trim();
+            }
+        }
+        return getString(R.string.server_url);
+    }
+
+    private void setupDevServerButton() {
+        btnDevServer = findViewById(R.id.btnDevServer);
+        if (btnDevServer == null) return;
+        if (BuildConfig.IS_DEV_BUILD) {
+            btnDevServer.setVisibility(View.VISIBLE);
+            btnDevServer.setOnClickListener(v -> showDevServerUrlDialog(false));
+        } else {
+            btnDevServer.setVisibility(View.GONE);
+        }
+    }
+
+    private void showDevServerUrlDialog(boolean isInitialSetup) {
+        if (!BuildConfig.IS_DEV_BUILD) return;
+        final EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setHint("http://100.x.x.x:5001 o https://xxx.trycloudflare.com");
+        input.setText(getActiveServerUrl());
+        input.setSelection(input.getText().length());
+
+        new AlertDialog.Builder(this)
+            .setTitle("Servidor de Pruebas (Atlas PRUEBAS)")
+            .setMessage("Ingresa la URL del backend de pruebas (:5001, Tailscale o túnel HTTPS):")
+            .setView(input)
+            .setPositiveButton("Conectar", (d, w) -> {
+                String raw = input.getText().toString().trim();
+                if (!raw.isEmpty()) {
+                    if (!raw.startsWith("http://") && !raw.startsWith("https://")) {
+                        raw = "http://" + raw;
+                    }
+                    while (raw.endsWith("/")) {
+                        raw = raw.substring(0, raw.length() - 1);
+                    }
+                    getDevPrefs().edit().putString("dev_server_url", raw).apply();
+                    webView.loadUrl(raw);
+                }
+            })
+            .setNegativeButton(isInitialSetup ? "Usar por defecto" : "Cancelar", (d, w) -> {
+                if (isInitialSetup) {
+                    webView.loadUrl(getActiveServerUrl());
+                }
+            })
+            .show();
+    }
+
+    private void initMotionSensors() {
+        sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        if (sensorManager != null) {
+            linearAccelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
+            accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            stepDetectorSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (sensorManager != null) {
+            if (linearAccelSensor != null) {
+                sensorManager.registerListener(motionSensorListener, linearAccelSensor, SensorManager.SENSOR_DELAY_UI);
+            } else if (accelSensor != null) {
+                sensorManager.registerListener(motionSensorListener, accelSensor, SensorManager.SENSOR_DELAY_UI);
+            }
+            if (stepDetectorSensor != null) {
+                sensorManager.registerListener(motionSensorListener, stepDetectorSensor, SensorManager.SENSOR_DELAY_NORMAL);
+            }
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (sensorManager != null) {
+            sensorManager.unregisterListener(motionSensorListener);
+        }
+        if (activeWifiScanRunnable != null) {
+            wifiScanHandler.removeCallbacks(activeWifiScanRunnable);
+            activeWifiScanRunnable = null;
+        }
     }
 
     private void setupWebView() {
@@ -184,6 +378,14 @@ public class MainActivity extends AppCompatActivity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 swipeRefreshLayout.setRefreshing(false);
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (BuildConfig.IS_DEV_BUILD && request != null && request.isForMainFrame()) {
+                    Toast.makeText(MainActivity.this, "No se pudo conectar al servidor de pruebas. Revisa la URL.", Toast.LENGTH_LONG).show();
+                }
             }
         });
 
@@ -402,6 +604,261 @@ public class MainActivity extends AppCompatActivity {
         public void requestSingleLocation(final String tipo) {
             Log.d(TAG, "JS triggered requestSingleLocation for: " + tipo);
             runOnUiThread(() -> fetchSingleLocationAndSendBack(tipo));
+        }
+
+        private JSONObject readWifiSnapshotJson() {
+            JSONObject obj = new JSONObject();
+            try {
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    obj.put("ok", false);
+                    obj.put("error", "NO_LOCATION_PERMISSION");
+                    obj.put("message", "Se requiere permiso de ubicación precisa para leer WiFi y BSSID.");
+                    return obj;
+                }
+
+                WifiManager wifiManager = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wifiManager == null || !wifiManager.isWifiEnabled()) {
+                    obj.put("ok", false);
+                    obj.put("error", "WIFI_DISABLED");
+                    obj.put("message", "El WiFi del teléfono está apagado.");
+                    return obj;
+                }
+
+                WifiInfo wifiInfo = null;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    try {
+                        ConnectivityManager cm = (ConnectivityManager) getApplicationContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+                        if (cm != null) {
+                            Network activeNet = cm.getActiveNetwork();
+                            NetworkCapabilities caps = activeNet != null ? cm.getNetworkCapabilities(activeNet) : null;
+                            if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && caps.getTransportInfo() instanceof WifiInfo) {
+                                wifiInfo = (WifiInfo) caps.getTransportInfo();
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
+
+                if (wifiInfo == null) {
+                    wifiInfo = wifiManager.getConnectionInfo();
+                }
+
+                if (wifiInfo == null || (wifiInfo.getNetworkId() == -1 && wifiInfo.getRssi() <= -127)) {
+                    obj.put("ok", false);
+                    obj.put("error", "WIFI_DISCONNECTED");
+                    obj.put("message", "El teléfono no está conectado a una red WiFi.");
+                    return obj;
+                }
+
+                int rssi = wifiInfo.getRssi();
+                if (rssi <= -127 || rssi >= 0) {
+                    obj.put("ok", false);
+                    obj.put("error", "INVALID_RSSI");
+                    obj.put("message", "No se pudo obtener una lectura RSSI válida (" + rssi + " dBm).");
+                    return obj;
+                }
+
+                String ssid = wifiInfo.getSSID();
+                if (ssid != null) {
+                    ssid = ssid.replace("\"", "").trim();
+                    if ("<unknown ssid>".equalsIgnoreCase(ssid)) {
+                        ssid = "";
+                    }
+                } else {
+                    ssid = "";
+                }
+
+                String bssid = wifiInfo.getBSSID();
+                if (bssid == null || "02:00:00:00:00:00".equals(bssid)) {
+                    bssid = "";
+                } else {
+                    bssid = bssid.toUpperCase();
+                }
+
+                int freq = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP ? wifiInfo.getFrequency() : 0;
+                String band = freq >= 4900 ? "5GHz" : (freq >= 2400 ? "2.4GHz" : "");
+
+                int pasos = Math.max(stepsAccelSinceLast, stepsHardwareSinceLast);
+                long segPrev = lastWifiMeasurementMs > 0 ? Math.max(0, (System.currentTimeMillis() - lastWifiMeasurementMs) / 1000L) : 0L;
+
+                obj.put("ok", true);
+                obj.put("rssi_dbm", rssi);
+                obj.put("ssid", ssid);
+                obj.put("bssid", bssid);
+                obj.put("frequency_mhz", freq);
+                obj.put("band", band);
+                obj.put("link_speed_mbps", wifiInfo.getLinkSpeed());
+                obj.put("pasos_previos", pasos);
+                obj.put("motion_score", Math.round(motionScoreSinceLast * 10.0) / 10.0);
+                obj.put("segundos_previos", segPrev);
+                return obj;
+            } catch (Exception e) {
+                Log.e(TAG, "Error leyendo señal WiFi en dBm", e);
+                try {
+                    obj.put("ok", false);
+                    obj.put("error", "EXCEPTION");
+                    obj.put("message", e.getMessage());
+                } catch (Exception ignored) {}
+                return obj;
+            }
+        }
+
+        @JavascriptInterface
+        public String getWifiSignalDbm() {
+            return readWifiSnapshotJson().toString();
+        }
+
+        @JavascriptInterface
+        public void resetMotionBaseline() {
+            stepsAccelSinceLast = 0;
+            stepsHardwareSinceLast = 0;
+            motionScoreSinceLast = 0.0;
+            lastWifiMeasurementMs = System.currentTimeMillis();
+        }
+
+        @JavascriptInterface
+        public String getMotionStatus() {
+            JSONObject obj = new JSONObject();
+            try {
+                int pasos = Math.max(stepsAccelSinceLast, stepsHardwareSinceLast);
+                long seg = lastWifiMeasurementMs > 0 ? Math.max(0, (System.currentTimeMillis() - lastWifiMeasurementMs) / 1000L) : 0L;
+                obj.put("pasos", pasos);
+                obj.put("motion_score", Math.round(motionScoreSinceLast * 10.0) / 10.0);
+                obj.put("segundos_desde_ultima", seg);
+                obj.put("has_sensor", linearAccelSensor != null || accelSensor != null || stepDetectorSensor != null);
+            } catch (Exception ignored) {}
+            return obj.toString();
+        }
+
+        @JavascriptInterface
+        public void openDevServerDialog() {
+            if (BuildConfig.IS_DEV_BUILD) {
+                runOnUiThread(() -> showDevServerUrlDialog(false));
+            }
+        }
+
+        @JavascriptInterface
+        public String startWifiZoneMeasurement(final String zoneName, final int durationMs) {
+            final int dur = Math.max(2000, Math.min(10000, durationMs <= 0 ? 5000 : durationMs));
+            final int totalTicks = Math.max(4, dur / 500);
+            JSONObject initialCheck = readWifiSnapshotJson();
+            if (!initialCheck.optBoolean("ok", false)) {
+                try {
+                    initialCheck.put("zona", zoneName != null ? zoneName : "");
+                } catch (Exception ignored) {}
+                final String errPayload = initialCheck.toString();
+                runOnUiThread(() -> webView.evaluateJavascript(
+                    "if(window.onWifiScanComplete){window.onWifiScanComplete(" + JSONObject.quote(errPayload) + ");}", null
+                ));
+                return "ERROR";
+            }
+
+            final int pasosPrevios = initialCheck.optInt("pasos_previos", 0);
+            final double motionPrev = initialCheck.optDouble("motion_score", 0.0);
+            final long segPrevios = initialCheck.optLong("segundos_previos", 0L);
+            final boolean esPrimera = (lastWifiMeasurementMs == 0L);
+
+            runOnUiThread(() -> {
+                if (activeWifiScanRunnable != null) {
+                    wifiScanHandler.removeCallbacks(activeWifiScanRunnable);
+                    activeWifiScanRunnable = null;
+                }
+
+                final List<Integer> samples = new ArrayList<>();
+                final String[] lastSsid = {initialCheck.optString("ssid", "")};
+                final String[] lastBssid = {initialCheck.optString("bssid", "")};
+                final String[] lastBand = {initialCheck.optString("band", "")};
+                final int[] lastFreq = {initialCheck.optInt("frequency_mhz", 0)};
+                final int[] lastSpeed = {initialCheck.optInt("link_speed_mbps", 0)};
+
+                activeWifiScanRunnable = new Runnable() {
+                    int tick = 0;
+
+                    @Override
+                    public void run() {
+                        tick++;
+                        JSONObject snap = readWifiSnapshotJson();
+                        if (snap.optBoolean("ok", false)) {
+                            int rssi = snap.optInt("rssi_dbm", -99);
+                            samples.add(rssi);
+                            if (!snap.optString("ssid", "").isEmpty()) lastSsid[0] = snap.optString("ssid", "");
+                            if (!snap.optString("bssid", "").isEmpty()) lastBssid[0] = snap.optString("bssid", "");
+                            if (!snap.optString("band", "").isEmpty()) lastBand[0] = snap.optString("band", "");
+                            if (snap.optInt("frequency_mhz", 0) > 0) lastFreq[0] = snap.optInt("frequency_mhz", 0);
+                            if (snap.optInt("link_speed_mbps", 0) > 0) lastSpeed[0] = snap.optInt("link_speed_mbps", 0);
+
+                            try {
+                                JSONObject prog = new JSONObject();
+                                prog.put("zona", zoneName != null ? zoneName : "");
+                                prog.put("tick", tick);
+                                prog.put("total_ticks", totalTicks);
+                                prog.put("progress_pct", Math.min(100, (tick * 100) / totalTicks));
+                                prog.put("current_dbm", rssi);
+                                prog.put("muestras", samples.size());
+                                final String progStr = prog.toString();
+                                webView.evaluateJavascript(
+                                    "if(window.onWifiScanProgress){window.onWifiScanProgress(" + JSONObject.quote(progStr) + ");}", null
+                                );
+                            } catch (Exception ignored) {}
+                        }
+
+                        if (tick < totalTicks) {
+                            wifiScanHandler.postDelayed(this, 500);
+                        } else {
+                            activeWifiScanRunnable = null;
+                            JSONObject out = new JSONObject();
+                            try {
+                                if (samples.isEmpty()) {
+                                    out.put("ok", false);
+                                    out.put("zona", zoneName != null ? zoneName : "");
+                                    out.put("error", "NO_SAMPLES");
+                                    out.put("message", "Se perdió la señal WiFi durante los 5 segundos de muestreo.");
+                                } else {
+                                    int sum = 0;
+                                    int min = Integer.MAX_VALUE;
+                                    int max = Integer.MIN_VALUE;
+                                    for (int v : samples) {
+                                        sum += v;
+                                        if (v < min) min = v;
+                                        if (v > max) max = v;
+                                    }
+                                    int avg = Math.round((float) sum / samples.size());
+                                    boolean movOk = esPrimera || pasosPrevios >= 4 || motionPrev >= 6.0 || segPrevios >= 15;
+
+                                    out.put("ok", true);
+                                    out.put("zona", zoneName != null ? zoneName : "");
+                                    out.put("rssi_dbm", avg);
+                                    out.put("dbm_min", min);
+                                    out.put("dbm_max", max);
+                                    out.put("muestras", samples.size());
+                                    out.put("ssid", lastSsid[0]);
+                                    out.put("bssid", lastBssid[0]);
+                                    out.put("band", lastBand[0]);
+                                    out.put("frequency_mhz", lastFreq[0]);
+                                    out.put("link_speed_mbps", lastSpeed[0]);
+                                    out.put("pasos_previos", pasosPrevios);
+                                    out.put("motion_score", motionPrev);
+                                    out.put("segundos_previos", segPrevios);
+                                    out.put("movimiento_detectado", movOk);
+
+                                    // Reiniciar contador de pasos para el siguiente ambiente
+                                    stepsAccelSinceLast = 0;
+                                    stepsHardwareSinceLast = 0;
+                                    motionScoreSinceLast = 0.0;
+                                    lastWifiMeasurementMs = System.currentTimeMillis();
+                                }
+                            } catch (Exception ex) {
+                                Log.e(TAG, "Error finalizando scan WiFi", ex);
+                            }
+                            final String outStr = out.toString();
+                            webView.evaluateJavascript(
+                                "if(window.onWifiScanComplete){window.onWifiScanComplete(" + JSONObject.quote(outStr) + ");}", null
+                            );
+                        }
+                    }
+                };
+                wifiScanHandler.post(activeWifiScanRunnable);
+            });
+            return "STARTED";
         }
     }
 

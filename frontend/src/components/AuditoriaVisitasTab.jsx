@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { GlassStatsCard } from './ui/MotionPrimitives';
+import ChecklistDigitalModal from './ChecklistDigitalModal';
 
 export default function AuditoriaVisitasTab({ token }) {
+  const [checklistModalVisitaId, setChecklistModalVisitaId] = useState(null);
   const getTodayStr = (d = new Date()) => {
     const year = d.getFullYear();
     const month = String(d.getMonth() + 1).padStart(2, '0');
@@ -1026,26 +1028,48 @@ export default function AuditoriaVisitasTab({ token }) {
                       )}
                     </td>
                     <td style={{ padding: '12px 14px', textAlign: 'right' }}>
-                      <button
-                        type="button"
-                        onClick={() => abrirAuditoriaModal(v)}
-                        style={{
-                          padding: '7px 14px',
-                          borderRadius: '10px',
-                          background: est === 'PENDIENTE' ? '#1f497d' : 'var(--profile-bg)',
-                          border: est === 'PENDIENTE' ? 'none' : '1px solid var(--border-color)',
-                          color: est === 'PENDIENTE' ? 'white' : 'var(--text-main)',
-                          fontWeight: 800,
-                          fontSize: '0.78rem',
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          boxShadow: est === 'PENDIENTE' ? '0 4px 10px rgba(31, 73, 125, 0.25)' : 'none'
-                        }}
-                      >
-                        <i className="fa-solid fa-pen-to-square"></i> {est === 'PENDIENTE' ? 'Auditar' : 'Editar'}
-                      </button>
+                      <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
+                        <button
+                          type="button"
+                          onClick={() => setChecklistModalVisitaId(v.id_visita)}
+                          style={{
+                            padding: '7px 10px',
+                            borderRadius: '10px',
+                            background: 'rgba(2, 132, 199, 0.12)',
+                            border: '1px solid rgba(2, 132, 199, 0.35)',
+                            color: '#0284c7',
+                            fontWeight: 800,
+                            fontSize: '0.75rem',
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px'
+                          }}
+                          title="Ver Checklist Digital"
+                        >
+                          <i className="fa-solid fa-file-lines"></i> Checklist
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => abrirAuditoriaModal(v)}
+                          style={{
+                            padding: '7px 14px',
+                            borderRadius: '10px',
+                            background: est === 'PENDIENTE' ? '#1f497d' : 'var(--profile-bg)',
+                            border: est === 'PENDIENTE' ? 'none' : '1px solid var(--border-color)',
+                            color: est === 'PENDIENTE' ? 'white' : 'var(--text-main)',
+                            fontWeight: 800,
+                            fontSize: '0.78rem',
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            boxShadow: est === 'PENDIENTE' ? '0 4px 10px rgba(31, 73, 125, 0.25)' : 'none'
+                          }}
+                        >
+                          <i className="fa-solid fa-pen-to-square"></i> {est === 'PENDIENTE' ? 'Auditar' : 'Editar'}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -1622,6 +1646,14 @@ export default function AuditoriaVisitasTab({ token }) {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {checklistModalVisitaId && (
+        <ChecklistDigitalModal
+          idVisita={checklistModalVisitaId}
+          token={token}
+          onClose={() => setChecklistModalVisitaId(null)}
+        />
+      )}
 
     </div>
   );

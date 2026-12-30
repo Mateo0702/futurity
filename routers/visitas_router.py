@@ -1,17 +1,31 @@
+from io import BytesIO
 import os
 import secrets
-from flask import Blueprint, request, redirect, url_for, session, jsonify, flash
+from flask import Blueprint, request, redirect, url_for, session, jsonify, flash, send_file
 from db_config import get_db_connection
-from utils import normalizar_horario_texto 
-from datetime import date
+from utils import normalizar_horario_texto, parsear_informacion_tecnica
+from datetime import date, datetime
+from checklist_utils import (
+    serializar_fila,
+    get_parametros_operativos,
+    parse_checklist_json,
+    enviar_alerta_telegram,
+    calcular_semaforo_checklist,
+)
+from checklist_pdf import generar_checklist_pdf_bytes
 
 visitas_bp = Blueprint('visitas', __name__)
 
 def obtener_usuario_visitas():
     token = request.headers.get('Authorization')
+    raw_tok = None
     if token and token.startswith("Bearer "):
+        raw_tok = token
+    elif request.args.get('token'):
+        raw_tok = f"Bearer {request.args.get('token')}"
+    if raw_tok:
         from utils_jwt import verify_token
-        user = verify_token(token)
+        user = verify_token(raw_tok)
         if user:
             return {
                 'id_usuario': user.get('sub') or user.get('id_usuario'),
@@ -1278,6 +1292,692 @@ def disponibilidad_fecha():
         })
     except Exception as e:
         print(f"Error en disponibilidad_fecha: {e}")
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
+# =====================================================================
+# CHECKLIST DIGITAL, EXCEPCIONES DE POTENCIA (OTP) Y SUPERVISIÓN
+# =====================================================================
+
+@visitas_bp.route('/api/admin/autorizaciones_potencia/pendientes', methods=['GET'])
+def listar_autorizaciones_potencia_pendientes():
+    usuario = obtener_usuario_visitas()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    rol = str(usuario.get('user_role') or '').upper()
+    if rol not in ('ADMIN', 'ASESOR'):
+        return jsonify({"status": "error", "message": "Solo ADMIN o ASESOR pueden gestionar autorizaciones de potencia."}), 403
+
+    conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cursor = conexion.cursor(dictionary=True)
+    try:
+        cursor.execute("""
+            SELECT a.*, v.contrato, v.cliente, v.sector, v.servicio, v.tecnico_principal, v.fecha_programada
+            FROM visitas_autorizaciones_potencia a
+            JOIN visitas_tecnicas v ON a.id_visita = v.id_visita
+            WHERE a.estado = 'PENDIENTE'
+               OR (a.estado = 'APROBADO' AND a.fecha_expiracion >= NOW())
+            ORDER BY FIELD(a.estado, 'PENDIENTE', 'APROBADO'), a.id_autorizacion DESC
+            LIMIT 40
+        """)
+        rows = [serializar_fila(r) for r in cursor.fetchall()]
+        return jsonify({"status": "success", "autorizaciones": rows})
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
+@visitas_bp.route('/api/admin/visita/<int:id_visita>/generar_otp_potencia', methods=['POST'])
+def generar_otp_potencia(id_visita):
+    usuario = obtener_usuario_visitas()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    rol = str(usuario.get('user_role') or '').upper()
+    if rol not in ('ADMIN', 'ASESOR'):
+        return jsonify({"status": "error", "message": "Solo usuarios con rol ADMIN o ASESOR pueden autorizar excepciones de potencia."}), 403
+
+    data = request.get_json(silent=True) or request.form
+    motivo = str(data.get('motivo_excepcion') or 'Autorización directa de Supervisión').strip()
+    detalle = str(data.get('detalle_solicitud') or '').strip() or None
+    aprobador = str(usuario.get('user_name') or 'Supervisor').strip()
+    codigo_otp = f"{secrets.randbelow(900000) + 100000}"
+
+    conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cursor = conexion.cursor(dictionary=True)
+    try:
+        cursor.execute("SELECT id_visita, contrato, cliente, tecnico_principal, sector FROM visitas_tecnicas WHERE id_visita = %s", (id_visita,))
+        visita = cursor.fetchone()
+        if not visita:
+            return jsonify({"status": "error", "message": "Visita no encontrada"}), 404
+
+        cursor.execute("""
+            SELECT * FROM visitas_autorizaciones_potencia
+            WHERE id_visita = %s AND estado = 'PENDIENTE'
+            ORDER BY id_autorizacion DESC
+            LIMIT 1
+        """, (id_visita,))
+        pend = cursor.fetchone()
+
+        if pend:
+            cursor.execute("""
+                UPDATE visitas_autorizaciones_potencia
+                SET codigo_otp = %s,
+                    estado = 'APROBADO',
+                    aprobado_por = %s,
+                    fecha_aprobacion = NOW(),
+                    fecha_expiracion = DATE_ADD(NOW(), INTERVAL 60 MINUTE)
+                WHERE id_autorizacion = %s
+            """, (codigo_otp, aprobador, pend['id_autorizacion']))
+            id_auth = pend['id_autorizacion']
+            motivo_final = pend.get('motivo_excepcion') or motivo
+        else:
+            cursor.execute("""
+                INSERT INTO visitas_autorizaciones_potencia
+                (id_visita, codigo_otp, motivo_excepcion, detalle_solicitud, tecnico_solicita,
+                 estado, aprobado_por, fecha_aprobacion, fecha_expiracion)
+                VALUES (%s, %s, %s, %s, %s, 'APROBADO', %s, NOW(), DATE_ADD(NOW(), INTERVAL 60 MINUTE))
+            """, (id_visita, codigo_otp, motivo, detalle, visita.get('tecnico_principal') or 'Técnico', aprobador))
+            id_auth = cursor.lastrowid
+            motivo_final = motivo
+
+        conexion.commit()
+
+        msg = (
+            f"✅ *OTP POTENCIA APROBADO (VT-{id_visita})*\n"
+            f"🔐 *Código OTP:* `{codigo_otp}` *(Válido 60 min)*\n"
+            f"🏠 *Cliente:* {visita.get('cliente')} (#{visita.get('contrato')})\n"
+            f"👷 *Técnico:* {visita.get('tecnico_principal') or 'N/D'}\n"
+            f"📝 *Motivo:* {motivo_final}\n"
+            f"👮 *Autorizado por:* {aprobador} ({rol})"
+        )
+        telegram_res = enviar_alerta_telegram(msg)
+
+        return jsonify({
+            "status": "success",
+            "id_autorizacion": id_auth,
+            "codigo_otp": codigo_otp,
+            "aprobado_por": aprobador,
+            "motivo_excepcion": motivo_final,
+            "telegram": telegram_res,
+            "message": f"Código OTP {codigo_otp} generado con éxito (vigente 60 minutos)."
+        })
+    except Exception as e:
+        conexion.rollback()
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
+@visitas_bp.route('/api/admin/visita/<int:id_visita>/rechazar_otp_potencia', methods=['POST'])
+def rechazar_otp_potencia(id_visita):
+    usuario = obtener_usuario_visitas()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    rol = str(usuario.get('user_role') or '').upper()
+    if rol not in ('ADMIN', 'ASESOR'):
+        return jsonify({"status": "error", "message": "No autorizado para rechazar excepciones."}), 403
+
+    aprobador = str(usuario.get('user_name') or 'Supervisor').strip()
+    conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cursor = conexion.cursor()
+    try:
+        cursor.execute("""
+            UPDATE visitas_autorizaciones_potencia
+            SET estado = 'RECHAZADO',
+                aprobado_por = %s,
+                fecha_aprobacion = NOW()
+            WHERE id_visita = %s AND estado = 'PENDIENTE'
+        """, (aprobador, id_visita))
+        conexion.commit()
+        return jsonify({"status": "success", "message": "Solicitud rechazada."})
+    except Exception as e:
+        conexion.rollback()
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
+@visitas_bp.route('/api/visitas/<int:id_visita>/checklist_digital', methods=['GET'])
+def obtener_checklist_digital(id_visita):
+    usuario = obtener_usuario_visitas()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+
+    conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cursor = conexion.cursor(dictionary=True)
+    try:
+        cursor.execute("""
+            SELECT v.*, t.placa_vehiculo AS placa_tecnico
+            FROM visitas_tecnicas v
+            LEFT JOIN tecnicos t ON v.tecnico_principal = t.nombre
+            WHERE v.id_visita = %s
+        """, (id_visita,))
+        visita = cursor.fetchone()
+        if not visita:
+            return jsonify({"status": "error", "message": "Visita no encontrada"}), 404
+
+        visita_parsed = parsear_informacion_tecnica([visita])[0]
+        visita_ser = serializar_fila(visita_parsed)
+        ck_parsed = parse_checklist_json(visita.get('checklist_json'))
+        visita_ser['checklist_parsed'] = ck_parsed
+        visita_ser['semaforo'] = calcular_semaforo_checklist(visita_ser, ck_parsed)
+
+        # Materiales utilizados
+        cursor.execute("""
+            SELECT vm.id_material, vm.cantidad_usada, m.codigo_material, m.nombre_material, m.unidad_medida, m.categoria
+            FROM visitas_materiales vm
+            JOIN materiales m ON vm.id_material = m.id_material
+            WHERE vm.id_visita = %s
+            ORDER BY m.categoria ASC, m.nombre_material ASC
+        """, (id_visita,))
+        materiales = [serializar_fila(m) for m in cursor.fetchall()]
+
+        # Equipos retirados
+        cursor.execute("""
+            SELECT * FROM equipos_retirados_visitas
+            WHERE id_visita = %s
+            ORDER BY id_retiro ASC
+        """, (id_visita,))
+        equipos_retirados = [serializar_fila(e) for e in cursor.fetchall()]
+
+        # Autorizaciones OTP de potencia
+        cursor.execute("""
+            SELECT * FROM visitas_autorizaciones_potencia
+            WHERE id_visita = %s
+            ORDER BY id_autorizacion DESC
+        """, (id_visita,))
+        autorizaciones = [serializar_fila(a) for a in cursor.fetchall()]
+
+        # Historial previo del cliente (últimas 3 gestiones anteriores)
+        historial_previo = []
+        contrato_v = (visita.get('contrato') or '').strip()
+        cliente_v = (visita.get('cliente') or '').strip()
+        if contrato_v or cliente_v:
+            cursor.execute("""
+                SELECT id_visita, fecha_programada, tecnico_principal, tecnico_apoyo, problema, solucion_tecnico, estado
+                FROM visitas_tecnicas
+                WHERE id_visita != %s
+                  AND ((contrato != '' AND contrato = %s) OR (cliente != '' AND cliente = %s))
+                ORDER BY fecha_programada DESC, id_visita DESC
+                LIMIT 3
+            """, (id_visita, contrato_v, cliente_v))
+            historial_previo = [serializar_fila(h) for h in cursor.fetchall()]
+
+        params_op = get_parametros_operativos(cursor)
+
+        return jsonify({
+            "status": "success",
+            "visita": visita_ser,
+            "materiales_usados": materiales,
+            "equipos_retirados": equipos_retirados,
+            "autorizaciones_potencia": autorizaciones,
+            "historial_previo": historial_previo,
+            "parametros_operativos": params_op
+        })
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
+@visitas_bp.route('/api/visitas/<int:id_visita>/observacion_supervisor', methods=['POST'])
+def guardar_observacion_supervisor(id_visita):
+    usuario = obtener_usuario_visitas()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    rol = str(usuario.get('user_role') or '').upper()
+    if rol not in ('ADMIN', 'ASESOR', 'CALIDAD', 'AUDITOR', 'SUPERVISOR_ATC', 'ATC_AUDITOR'):
+        return jsonify({"status": "error", "message": "No tienes permisos para registrar observaciones de supervisor."}), 403
+
+    data = request.get_json(silent=True) or request.form
+    observacion = str(data.get('observacion_supervisor') or '').strip()
+    estado_calidad = data.get('estado_calidad_checklist')
+    motivo_no_pasa = str(data.get('motivo_no_pasa_checklist') or '').strip() or None
+    supervisor = str(usuario.get('user_name') or 'Supervisor').strip()
+
+    estados_validos = ('PENDIENTE', 'APROBADO', 'APROBADO_OBS', 'NO_PASA')
+    if estado_calidad is not None:
+        estado_calidad = str(estado_calidad).strip().upper()
+        if estado_calidad not in estados_validos:
+            return jsonify({"status": "error", "message": "Estado de revisión de checklist no válido."}), 400
+        if estado_calidad == 'NO_PASA' and not motivo_no_pasa:
+            return jsonify({"status": "error", "message": "Debe seleccionar el motivo de rechazo (No Pasa Calidad)."}), 400
+        if estado_calidad == 'APROBADO':
+            motivo_no_pasa = None
+
+    conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cursor = conexion.cursor()
+    try:
+        if estado_calidad is not None:
+            cursor.execute("""
+                UPDATE visitas_tecnicas
+                SET observacion_supervisor = %s,
+                    estado_calidad_checklist = %s,
+                    motivo_no_pasa_checklist = %s,
+                    supervisor_reviso = %s,
+                    fecha_revision_supervisor = NOW()
+                WHERE id_visita = %s
+            """, (observacion, estado_calidad, motivo_no_pasa, supervisor, id_visita))
+        else:
+            cursor.execute("""
+                UPDATE visitas_tecnicas
+                SET observacion_supervisor = %s,
+                    supervisor_reviso = %s,
+                    fecha_revision_supervisor = NOW()
+                WHERE id_visita = %s
+            """, (observacion, supervisor, id_visita))
+        conexion.commit()
+        return jsonify({
+            "status": "success",
+            "estado_calidad_checklist": estado_calidad,
+            "motivo_no_pasa_checklist": motivo_no_pasa,
+            "supervisor_reviso": supervisor,
+            "fecha_revision_supervisor": datetime.now().isoformat(sep=" "),
+            "message": "Revisión del supervisor guardada con éxito."
+        })
+    except Exception as e:
+        conexion.rollback()
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
+@visitas_bp.route('/api/admin/reportes/excepciones_potencia', methods=['GET'])
+def reporte_excepciones_potencia():
+    usuario = obtener_usuario_visitas()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    rol = str(usuario.get('user_role') or '').upper()
+    if rol not in ('ADMIN', 'ASESOR', 'CALIDAD', 'SUPERVISOR_ATC', 'ATC_AUDITOR'):
+        return jsonify({"status": "error", "message": "No autorizado"}), 403
+
+    fecha_inicio = request.args.get('fecha_inicio') or date.today().replace(day=1).isoformat()
+    fecha_fin = request.args.get('fecha_fin') or date.today().isoformat()
+
+    conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cursor = conexion.cursor(dictionary=True)
+    try:
+        cursor.execute("""
+            SELECT v.id_visita, v.fecha_programada, v.hora_fin_visita, v.contrato, v.cliente,
+                   v.sector, v.servicio, v.tecnico_principal, v.tecnico_cierre,
+                   COALESCE(v.potencia_nap_dbm, a.potencia_nap_dbm) AS potencia_nap_dbm,
+                   COALESCE(v.potencia_conector_dbm, a.potencia_conector_dbm) AS potencia_conector_dbm,
+                   COALESCE(v.potencia_onu_rx_dbm, a.potencia_onu_rx_dbm) AS potencia_onu_rx_dbm,
+                   COALESCE(v.potencia_onu_tx_dbm, a.potencia_onu_tx_dbm) AS potencia_onu_tx_dbm,
+                   v.potencia_fuera_rango, v.observacion_supervisor,
+                   a.id_autorizacion, a.motivo_excepcion, a.detalle_solicitud,
+                   a.estado AS estado_otp, a.aprobado_por, a.fecha_solicitud, a.fecha_uso
+            FROM visitas_tecnicas v
+            LEFT JOIN visitas_autorizaciones_potencia a ON a.id_autorizacion = (
+                SELECT a2.id_autorizacion
+                FROM visitas_autorizaciones_potencia a2
+                WHERE a2.id_visita = v.id_visita
+                ORDER BY a2.id_autorizacion DESC
+                LIMIT 1
+            )
+            WHERE (v.potencia_fuera_rango = 1 OR a.id_autorizacion IS NOT NULL)
+              AND v.fecha_programada BETWEEN %s AND %s
+            ORDER BY v.fecha_programada DESC, v.id_visita DESC
+            LIMIT 200
+        """, (fecha_inicio, fecha_fin))
+        rows = [serializar_fila(r) for r in cursor.fetchall()]
+        return jsonify({"status": "success", "excepciones": rows})
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
+@visitas_bp.route('/api/admin/parametros_operativos', methods=['GET', 'POST'])
+def admin_parametros_operativos():
+    usuario = obtener_usuario_visitas()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    rol = str(usuario.get('user_role') or '').upper()
+    if rol not in ('ADMIN', 'ASESOR'):
+        return jsonify({"status": "error", "message": "No autorizado"}), 403
+
+    conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cursor = conexion.cursor(dictionary=True)
+    try:
+        if request.method == 'GET':
+            return jsonify({"status": "success", "parametros": get_parametros_operativos(cursor)})
+
+        if rol != 'ADMIN':
+            return jsonify({"status": "error", "message": "Solo ADMIN puede modificar parámetros operativos."}), 403
+
+        data = request.get_json(silent=True) or {}
+        editor = str(usuario.get('user_name') or 'Admin').strip()
+        for k, v in data.items():
+            if k in (
+                "potencia_rx_max_dbm", "potencia_tx_max_dbm", "potencia_nap_max_dbm",
+                "potencia_conector_max_dbm", "dns_futurity_primario", "dns_futurity_secundario",
+                "app_min_version_code", "app_latest_version_code", "app_latest_version_name",
+                "app_release_notes"
+            ):
+                cursor.execute("""
+                    INSERT INTO parametros_operativos (clave, valor, actualizado_por)
+                    VALUES (%s, %s, %s)
+                    ON DUPLICATE KEY UPDATE valor = VALUES(valor), actualizado_por = VALUES(actualizado_por)
+                """, (k, str(v), editor))
+        conexion.commit()
+        return jsonify({"status": "success", "parametros": get_parametros_operativos(cursor)})
+    except Exception as e:
+        conexion.rollback()
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
+@visitas_bp.route('/api/calidad/checklists_revision', methods=['GET'])
+def calidad_checklists_revision():
+    usuario = obtener_usuario_visitas()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    rol = str(usuario.get('user_role') or '').upper()
+    if rol not in ('ADMIN', 'ASESOR', 'CALIDAD', 'AUDITOR', 'SUPERVISOR_ATC', 'ATC_AUDITOR'):
+        return jsonify({"status": "error", "message": "No autorizado"}), 403
+
+    fecha_inicio = request.args.get('fecha_inicio') or date.today().isoformat()
+    fecha_fin = request.args.get('fecha_fin') or date.today().isoformat()
+    estado_rev = (request.args.get('estado_revision') or 'TODOS').strip().upper()
+    tecnico_filtro = (request.args.get('tecnico') or 'TODOS').strip()
+    semaforo_filtro = (request.args.get('semaforo') or 'TODOS').strip().upper()
+    area_filtro = (request.args.get('area') or 'TODAS').strip().upper()
+    search = (request.args.get('search') or '').strip().lower()
+
+    conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cursor = conexion.cursor(dictionary=True)
+    try:
+        area_clause = ""
+        params = [fecha_inicio, fecha_fin]
+        if area_filtro == 'SOPORTE':
+            area_clause = "AND v.es_instalacion = 0"
+        elif area_filtro == 'INSTALACIONES':
+            area_clause = "AND v.es_instalacion = 1"
+
+        cursor.execute(f"""
+            SELECT v.id_visita, v.fecha_programada, v.hora_fin_visita, v.contrato, v.cliente,
+                   v.sector, v.servicio, v.producto, v.es_instalacion, v.problema, v.solucion_tecnico,
+                   v.observacion_tecnico, v.tecnico_principal, v.tecnico_apoyo, v.tecnico_cierre,
+                   v.modelo_onu, v.numero_serie_onu, v.modelo_router, v.ssid_wifi, v.dns_primario, v.dns_secundario,
+                   v.potencia_nap_dbm, v.potencia_conector_dbm, v.potencia_onu_rx_dbm, v.potencia_onu_tx_dbm,
+                   v.potencia_fuera_rango, v.foto_equipos, v.foto_equipos_2, v.firma_cliente,
+                   v.checklist_json, v.estado_calidad_checklist, v.motivo_no_pasa_checklist,
+                   v.observacion_supervisor, v.supervisor_reviso, v.fecha_revision_supervisor
+            FROM visitas_tecnicas v
+            WHERE v.estado = 'FINALIZADA'
+              AND v.fecha_programada BETWEEN %s AND %s
+              {area_clause}
+            ORDER BY v.fecha_programada DESC, v.id_visita DESC
+            LIMIT 400
+        """, tuple(params))
+        raw_rows = cursor.fetchall()
+
+        all_enriched = []
+        kpis = {
+            "total_finalizadas": 0,
+            "pendientes": 0,
+            "revisados": 0,
+            "aprobados": 0,
+            "aprobados_obs": 0,
+            "no_pasa": 0,
+            "tasa_aprobacion_pct": 0.0,
+            "first_time_right_pct": 0.0,
+            "semaforo": {"ROJO": 0, "AMARILLO": 0, "VERDE": 0},
+        }
+        por_tecnico_map = {}
+        motivos_map = {}
+        tecnicos_set = set()
+
+        for row in raw_rows:
+            ser = serializar_fila(row)
+            ck = parse_checklist_json(row.get('checklist_json'))
+            sem = calcular_semaforo_checklist(ser, ck)
+            ser['semaforo'] = sem
+            ser['tiene_checklist_digital'] = bool(ck)
+            ser.pop('checklist_json', None)
+
+            est_rev = (ser.get('estado_calidad_checklist') or 'PENDIENTE').upper()
+            ser['estado_calidad_checklist'] = est_rev
+
+            tec_name = (ser.get('tecnico_cierre') or ser.get('tecnico_principal') or 'Sin Asignar').strip()
+            ser['tecnico_responsable'] = tec_name
+            tecnicos_set.add(tec_name)
+
+            kpis["total_finalizadas"] += 1
+            kpis["semaforo"][sem["nivel"]] = kpis["semaforo"].get(sem["nivel"], 0) + 1
+
+            if est_rev == 'PENDIENTE':
+                kpis["pendientes"] += 1
+            else:
+                kpis["revisados"] += 1
+                if est_rev == 'APROBADO':
+                    kpis["aprobados"] += 1
+                elif est_rev == 'APROBADO_OBS':
+                    kpis["aprobados_obs"] += 1
+                elif est_rev == 'NO_PASA':
+                    kpis["no_pasa"] += 1
+                    motivo_np = (ser.get('motivo_no_pasa_checklist') or 'Sin motivo especificado').strip()
+                    motivos_map[motivo_np] = motivos_map.get(motivo_np, 0) + 1
+
+            if tec_name not in por_tecnico_map:
+                por_tecnico_map[tec_name] = {
+                    "tecnico": tec_name,
+                    "total": 0,
+                    "pendientes": 0,
+                    "revisados": 0,
+                    "aprobados": 0,
+                    "aprobados_obs": 0,
+                    "no_pasa": 0,
+                    "rojos": 0,
+                }
+            tm = por_tecnico_map[tec_name]
+            tm["total"] += 1
+            if sem["nivel"] == "ROJO":
+                tm["rojos"] += 1
+            if est_rev == 'PENDIENTE':
+                tm["pendientes"] += 1
+            else:
+                tm["revisados"] += 1
+                if est_rev == 'APROBADO':
+                    tm["aprobados"] += 1
+                elif est_rev == 'APROBADO_OBS':
+                    tm["aprobados_obs"] += 1
+                elif est_rev == 'NO_PASA':
+                    tm["no_pasa"] += 1
+
+            all_enriched.append(ser)
+
+        if kpis["revisados"] > 0:
+            kpis["tasa_aprobacion_pct"] = round(((kpis["aprobados"] + kpis["aprobados_obs"]) / kpis["revisados"]) * 100.0, 1)
+            kpis["first_time_right_pct"] = round((kpis["aprobados"] / kpis["revisados"]) * 100.0, 1)
+
+        por_tecnico = []
+        for tm in por_tecnico_map.values():
+            rev = tm["revisados"]
+            tm["tasa_aprobacion_pct"] = round(((tm["aprobados"] + tm["aprobados_obs"]) / rev) * 100.0, 1) if rev > 0 else None
+            por_tecnico.append(tm)
+        por_tecnico.sort(key=lambda x: (-x["no_pasa"], -x["total"], x["tecnico"]))
+
+        top_motivos = [{"motivo": m, "cantidad": c} for m, c in sorted(motivos_map.items(), key=lambda x: -x[1])]
+
+        filtrados = []
+        for item in all_enriched:
+            if estado_rev != 'TODOS' and item['estado_calidad_checklist'] != estado_rev:
+                continue
+            if tecnico_filtro and tecnico_filtro.upper() != 'TODOS' and item['tecnico_responsable'].upper() != tecnico_filtro.upper():
+                continue
+            if semaforo_filtro != 'TODOS' and item['semaforo']['nivel'] != semaforo_filtro:
+                continue
+            if search:
+                haystack = f"vt-{item['id_visita']} {item.get('contrato') or ''} {item.get('cliente') or ''} {item.get('sector') or ''} {item['tecnico_responsable']}".lower()
+                if search not in haystack:
+                    continue
+            filtrados.append(item)
+
+        filtrados.sort(
+            key=lambda x: (
+                0 if x['estado_calidad_checklist'] == 'PENDIENTE' else 1,
+                x['semaforo']['prioridad_orden'],
+                -x['id_visita'],
+            )
+        )
+
+        return jsonify({
+            "status": "success",
+            "kpis": kpis,
+            "por_tecnico": por_tecnico,
+            "top_motivos_rechazo": top_motivos,
+            "tecnicos_disponibles": sorted(tecnicos_set),
+            "checklists": filtrados,
+        })
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
+def _responder_pdf_checklist(where_sql, params):
+    conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cursor = conexion.cursor(dictionary=True)
+    try:
+        cursor.execute(f"""
+            SELECT v.*, t.placa_vehiculo AS placa_tecnico
+            FROM visitas_tecnicas v
+            LEFT JOIN tecnicos t ON v.tecnico_principal = t.nombre
+            WHERE {where_sql}
+            LIMIT 1
+        """, params)
+        visita = cursor.fetchone()
+        if not visita:
+            return jsonify({"status": "error", "message": "Checklist no encontrado"}), 404
+
+        visita_parsed = parsear_informacion_tecnica([visita])[0]
+        visita_ser = serializar_fila(visita_parsed)
+
+        id_v = visita['id_visita']
+        cursor.execute("""
+            SELECT vm.id_material, vm.cantidad_usada, m.codigo_material, m.nombre_material, m.unidad_medida, m.categoria
+            FROM visitas_materiales vm
+            JOIN materiales m ON vm.id_material = m.id_material
+            WHERE vm.id_visita = %s
+            ORDER BY m.categoria ASC, m.nombre_material ASC
+        """, (id_v,))
+        materiales = [serializar_fila(m) for m in cursor.fetchall()]
+
+        cursor.execute("""
+            SELECT * FROM equipos_retirados_visitas
+            WHERE id_visita = %s
+            ORDER BY id_retiro ASC
+        """, (id_v,))
+        equipos_retirados = [serializar_fila(e) for e in cursor.fetchall()]
+
+        pdf_bytes = generar_checklist_pdf_bytes(visita_ser, materiales, equipos_retirados)
+        inline = request.args.get('inline') == '1'
+        return send_file(
+            BytesIO(pdf_bytes),
+            mimetype='application/pdf',
+            as_attachment=not inline,
+            download_name=f"Checklist_VT-{id_v}.pdf",
+        )
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
+@visitas_bp.route('/api/visitas/<int:id_visita>/checklist_pdf', methods=['GET'])
+def descargar_checklist_pdf(id_visita):
+    usuario = obtener_usuario_visitas()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    return _responder_pdf_checklist("v.id_visita = %s", (id_visita,))
+
+
+@visitas_bp.route('/api/public/checklist/<token_rastreo>/pdf', methods=['GET'])
+def descargar_checklist_pdf_publico(token_rastreo):
+    tok = str(token_rastreo or '').strip()
+    if len(tok) < 16:
+        return jsonify({"status": "error", "message": "Enlace de checklist no válido"}), 404
+    return _responder_pdf_checklist("v.token_rastreo = %s", (tok,))
+
+
+@visitas_bp.route('/api/calidad/checklists_aprobar_lote', methods=['POST'])
+def aprobar_checklists_lote():
+    usuario = obtener_usuario_visitas()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    rol = str(usuario.get('user_role') or '').upper()
+    if rol not in ('ADMIN', 'ASESOR', 'CALIDAD', 'AUDITOR', 'SUPERVISOR_ATC'):
+        return jsonify({"status": "error", "message": "No tienes permisos para aprobar checklists en lote."}), 403
+
+    data = request.get_json(silent=True) or {}
+    ids = data.get('ids') or []
+    ids_limpios = []
+    for x in ids:
+        try:
+            ids_limpios.append(int(x))
+        except (ValueError, TypeError):
+            continue
+    if not ids_limpios:
+        return jsonify({"status": "error", "message": "No se seleccionaron visitas válidas."}), 400
+
+    supervisor = str(usuario.get('user_name') or 'Supervisor').strip()
+    nota = str(data.get('observacion_supervisor') or 'Aprobado por verificación automática (Semáforo OK).').strip()
+
+    conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cursor = conexion.cursor()
+    try:
+        placeholders = ', '.join(['%s'] * len(ids_limpios))
+        cursor.execute(f"""
+            UPDATE visitas_tecnicas
+            SET estado_calidad_checklist = 'APROBADO',
+                motivo_no_pasa_checklist = NULL,
+                observacion_supervisor = COALESCE(NULLIF(observacion_supervisor, ''), %s),
+                supervisor_reviso = %s,
+                fecha_revision_supervisor = NOW()
+            WHERE id_visita IN ({placeholders})
+              AND estado = 'FINALIZADA'
+        """, tuple([nota, supervisor] + ids_limpios))
+        afectados = cursor.rowcount
+        conexion.commit()
+        return jsonify({"status": "success", "aprobados": afectados, "message": f"{afectados} checklist(s) aprobados con éxito."})
+    except Exception as e:
+        conexion.rollback()
         return jsonify({"status": "error", "message": str(e)}), 500
     finally:
         cursor.close()

@@ -310,17 +310,8 @@ def api_v2_get_visitas():
         visitas = parsear_informacion_tecnica(visitas)
         visitas = optimizar_todas_las_visitas(visitas)
 
-        for v in visitas:
-            if v.get('fecha_programada'):
-                v['fecha_programada'] = str(v['fecha_programada'])
-            if v.get('hora_en_ruta'):
-                v['hora_en_ruta'] = str(v['hora_en_ruta'])
-            if v.get('hora_inicio_visita'):
-                v['hora_inicio_visita'] = str(v['hora_inicio_visita'])
-            if v.get('hora_fin_visita'):
-                v['hora_fin_visita'] = str(v['hora_fin_visita'])
-            if v.get('total_mensual'):
-                v['total_mensual'] = float(v['total_mensual'])
+        from checklist_utils import serializar_fila
+        visitas = [serializar_fila(v) for v in visitas]
 
         stats_area_clause = "" if is_todas else "AND es_instalacion = %s"
         stats_params = (fecha_param,) if is_todas else (fecha_param, es_instalacion_val)

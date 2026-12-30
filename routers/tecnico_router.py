@@ -1,11 +1,19 @@
 import secrets # IMPORTANTE: Añade esto arriba para generar el token seguro
 from flask import Blueprint, request, redirect, url_for, render_template, jsonify, session
 from db_config import get_db_connection
-from datetime import date
+from datetime import date, datetime, timedelta
+import json
 import re
 import os
 import base64
 from utils import parsear_informacion_tecnica, normalizar_gpon_sn
+from checklist_utils import (
+    serializar_fila,
+    get_parametros_operativos,
+    normalizar_dbm,
+    evaluar_potencias_visita,
+    enviar_alerta_telegram,
+)
 
 
 
@@ -154,10 +162,11 @@ def api_panel_tecnico(nombre_tecnico):
         cursor.execute("SELECT nombre, COALESCE(NULLIF(placa_asignada_hoy, ''), placa_vehiculo, 'S/P') AS placa FROM tecnicos WHERE activo = 1 AND nombre != %s ORDER BY nombre ASC", (nombre_real,))
         tecnicos_list = cursor.fetchall()
         
-        # Obtener IDs de las visitas del técnico para adjuntar materiales usados y equipos retirados
+        # Obtener IDs de las visitas del técnico para adjuntar materiales usados, equipos retirados y autorizaciones OTP
         visita_ids = [v['id_visita'] for v in visitas_del_tecnico if v.get('id_visita')]
         materiales_por_visita = {}
         equipos_retirados_por_visita = {}
+        autorizaciones_por_visita = {}
 
         if visita_ids:
             format_strings = ','.join(['%s'] * len(visita_ids))
@@ -190,24 +199,36 @@ def api_panel_tecnico(nombre_tecnico):
                     equipos_retirados_por_visita[vid] = []
                 equipos_retirados_por_visita[vid].append(eq)
 
-        # Formatear fechas y horas para que sean JSON-serializables
+            try:
+                cursor.execute(f"""
+                    SELECT id_autorizacion, id_visita, motivo_excepcion, detalle_solicitud,
+                           estado, aprobado_por, fecha_solicitud, fecha_aprobacion, fecha_expiracion
+                    FROM visitas_autorizaciones_potencia
+                    WHERE id_visita IN ({format_strings})
+                      AND estado IN ('PENDIENTE', 'APROBADO', 'USADO')
+                    ORDER BY id_autorizacion DESC
+                """, tuple(visita_ids))
+                for auth_row in cursor.fetchall():
+                    vid = auth_row['id_visita']
+                    if vid not in autorizaciones_por_visita:
+                        autorizaciones_por_visita[vid] = serializar_fila(auth_row)
+            except Exception as ex_auth:
+                print(f"Aviso consultando autorizaciones potencia: {ex_auth}")
+
+        config_operativa = get_parametros_operativos(cursor)
+
+        # Formatear fechas, horas y Decimales para que sean JSON-serializables
+        visitas_serializadas = []
         for v in visitas_del_tecnico:
             vid = v.get('id_visita')
             v['materiales_usados'] = materiales_por_visita.get(vid, [])
             v['equipos_retirados'] = equipos_retirados_por_visita.get(vid, [])
+            v['autorizacion_potencia'] = autorizaciones_por_visita.get(vid)
+            visitas_serializadas.append(serializar_fila(v))
 
-            if 'fecha_programada' in v and isinstance(v['fecha_programada'], date):
-                v['fecha_programada'] = v['fecha_programada'].isoformat()
-            for h_field in ('fecha_ingreso', 'hora_en_ruta', 'hora_inicio_visita', 'hora_fin_visita'):
-                if h_field in v and v[h_field] is not None:
-                    if hasattr(v[h_field], 'isoformat'):
-                        v[h_field] = v[h_field].isoformat()
-                    else:
-                        v[h_field] = str(v[h_field])
-                
         return jsonify({
             "status": "ok",
-            "visitas": visitas_del_tecnico,
+            "visitas": visitas_serializadas,
             "tecnico": nombre_real,
             "foto_perfil": foto_perfil,
             "estado_actividad": estado_actividad,
@@ -219,7 +240,8 @@ def api_panel_tecnico(nombre_tecnico):
             "catalogo": catalogo_materiales,
             "catalogo_ont": catalogo_ont,
             "catalogo_router": catalogo_router,
-            "tecnicos_lista": tecnicos_list
+            "tecnicos_lista": tecnicos_list,
+            "config_operativa": config_operativa
         })
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -668,6 +690,130 @@ def finalizar_visita(id_visita):
     conexion = get_db_connection()
     cursor = conexion.cursor(dictionary=True)
     try:
+        # 0. Obtener datos actuales de la visita
+        cursor.execute("""
+            SELECT id_visita, estado, problema, servicio, producto, contrato, cliente, telefonos,
+                   tecnico_principal, tecnico_apoyo, firma_cliente, token_rastreo
+            FROM visitas_tecnicas
+            WHERE id_visita = %s
+        """, (id_visita,))
+        visita_actual = cursor.fetchone()
+        if not visita_actual:
+            return jsonify({"status": "error", "message": "Visita no encontrada"}), 404
+
+        token_rastreo_cierre = visita_actual.get('token_rastreo') or secrets.token_hex(16)
+
+        contrato_visita = visita_actual.get('contrato')
+        tecnico_principal_visita = visita_actual.get('tecnico_principal')
+
+        # Validar duplicados y cantidades en materiales antes de modificar cualquier dato
+        materiales_agrupados = {}
+        if materiales_ids and cantidades:
+            for i in range(len(materiales_ids)):
+                try:
+                    id_m = int(materiales_ids[i])
+                    c_m = int(cantidades[i])
+                except (ValueError, TypeError):
+                    continue
+                if id_m <= 0 or c_m <= 0:
+                    return jsonify({"status": "error", "message": "Cada material seleccionado debe tener una cantidad mayor a 0."}), 400
+                if id_m in materiales_agrupados:
+                    return jsonify({
+                        "status": "error",
+                        "message": "No se permite agregar el mismo material más de una vez. Ajusta la cantidad en una sola fila."
+                    }), 400
+                materiales_agrupados[id_m] = c_m
+
+        # Determinar el técnico y la placa que efectivamente cierra la visita (usuario autenticado)
+        user_auth = obtener_usuario_autenticado()
+        tecnico_nombre = None
+        placa_vehiculo = 'S/P'
+
+        if user_auth and user_auth.get('username'):
+            auth_name = str(user_auth['username']).strip()
+            cursor.execute("""
+                SELECT nombre, COALESCE(NULLIF(placa_asignada_hoy, ''), placa_vehiculo, 'S/P') AS placa 
+                FROM tecnicos 
+                WHERE UPPER(TRIM(nombre)) = UPPER(TRIM(%s))
+                LIMIT 1
+            """, (auth_name,))
+            t_auth = cursor.fetchone()
+            if t_auth and t_auth['nombre']:
+                tecnico_nombre = t_auth['nombre']
+                if t_auth['placa'] and t_auth['placa'] != 'S/P':
+                    placa_vehiculo = t_auth['placa']
+
+        if not tecnico_nombre or placa_vehiculo == 'S/P':
+            if tecnico_principal_visita:
+                tecnico_nombre = tecnico_nombre or tecnico_principal_visita
+                cursor.execute("""
+                    SELECT COALESCE(NULLIF(placa_asignada_hoy, ''), placa_vehiculo, 'S/P') AS placa 
+                    FROM tecnicos 
+                    WHERE UPPER(TRIM(nombre)) = UPPER(TRIM(%s))
+                    LIMIT 1
+                """, (tecnico_principal_visita,))
+                placa_row = cursor.fetchone()
+                if placa_row and placa_row['placa'] and placa_row['placa'] != 'S/P':
+                    placa_vehiculo = placa_row['placa']
+
+        tecnico_nombre = tecnico_nombre or tecnico_principal_visita or 'S/P'
+
+        # Validar stock disponible en el vehículo (teniendo en cuenta lo ya descontado previamente si es reintento)
+        cursor.execute("SELECT id_material, cantidad_usada FROM visitas_materiales WHERE id_visita = %s", (id_visita,))
+        materiales_previos = cursor.fetchall()
+        prev_map = {int(mp['id_material']): int(mp['cantidad_usada'] or 0) for mp in materiales_previos}
+
+        if materiales_agrupados and placa_vehiculo and placa_vehiculo != 'S/P':
+            for id_mat, cant in materiales_agrupados.items():
+                cursor.execute("""
+                    SELECT it.cantidad_disponible, m.nombre_material
+                    FROM inventario_tecnicos it
+                    JOIN materiales m ON it.id_material = m.id_material
+                    WHERE it.placa_vehiculo = %s AND it.id_material = %s
+                """, (placa_vehiculo, int(id_mat)))
+                row_inv = cursor.fetchone()
+                disp_actual = int((row_inv or {}).get('cantidad_disponible') or 0) + prev_map.get(int(id_mat), 0)
+                if not row_inv or cant > disp_actual:
+                    nombre_m = (row_inv or {}).get('nombre_material') or f"ID {id_mat}"
+                    return jsonify({
+                        "status": "error",
+                        "message": f"Stock insuficiente en la buseta ({placa_vehiculo}) para {nombre_m}. Disponible: {disp_actual}, solicitado: {cant}."
+                    }), 400
+
+        # Validar potencias ópticas y OTP si está fuera de rango
+        params_op = get_parametros_operativos(cursor)
+        eval_pot = evaluar_potencias_visita(visita_actual, datos, params_op)
+        otp_autorizacion_id = None
+        if eval_pot["fuera_rango"] and not eval_pot["exento"]:
+            otp_codigo = str(datos.get('otp_autorizacion') or '').strip()
+            if otp_codigo:
+                cursor.execute("""
+                    SELECT id_autorizacion, codigo_otp, estado, fecha_expiracion
+                    FROM visitas_autorizaciones_potencia
+                    WHERE id_visita = %s
+                      AND codigo_otp = %s
+                      AND estado = 'APROBADO'
+                      AND (fecha_expiracion IS NULL OR fecha_expiracion >= NOW())
+                    ORDER BY id_autorizacion DESC
+                    LIMIT 1
+                """, (id_visita, otp_codigo))
+                row_otp = cursor.fetchone()
+                if not row_otp:
+                    return jsonify({
+                        "status": "error",
+                        "code": "INVALID_POWER_OTP",
+                        "message": "El código OTP ingresado es inválido o ya expiró para esta visita."
+                    }), 400
+                otp_autorizacion_id = row_otp['id_autorizacion']
+            else:
+                # Verificar si ya fue aprobado sin requerir reingreso si viene marcado, aunque exigimos código o aprobación activa
+                return jsonify({
+                    "status": "error",
+                    "code": "POWER_OUT_OF_RANGE",
+                    "motivos": eval_pot["motivos"],
+                    "message": "Potencia óptica fuera de rango permitido (" + "; ".join(eval_pot["motivos"]) + "). Solicita un código OTP de autorización a tu Supervisor."
+                }), 400
+
         # Validar la firma del cliente (enviada ahora o guardada de manera remota)
         if metodo_firma == 'SIN_FIRMA':
             motivos_map = {
@@ -680,15 +826,13 @@ def finalizar_visita(id_visita):
             motivo_texto = motivos_map.get(motivo_sin_firma, motivo_sin_firma or 'No especificado')
             firma_final_filename = f"SIN_FIRMA: {motivo_texto}"
         else:
-            cursor.execute("SELECT firma_cliente FROM visitas_tecnicas WHERE id_visita = %s", (id_visita,))
-            firma_row = cursor.fetchone()
-            firma_existente = firma_row['firma_cliente'] if (firma_row and firma_row['firma_cliente']) else None
+            firma_existente = visita_actual.get('firma_cliente') or None
             firma_final_filename = firma_cliente_filename or firma_existente
             
         if not firma_final_filename:
             raise Exception("No se puede finalizar la visita sin la firma de conformidad del cliente.")
 
-        # 1. Actualizar la visita técnica
+        # 1. Actualizar la visita técnica (incluyendo red, potencias y checklist estructurado)
         sn_nuevo = datos.get('numero_serie_onu') or datos.get('numero_serie')
         sn_onu_normalizado = normalizar_gpon_sn(sn_nuevo) if sn_nuevo else None
         sn_router = datos.get('numero_serie_router')
@@ -696,6 +840,23 @@ def finalizar_visita(id_visita):
         sn_router_secundario = datos.get('numero_serie_router_secundario')
         tipo_mesh = datos.get('tipo_mesh')
         cantidad_routers = datos.get('cantidad_routers') or 1
+
+        ssid_wifi = str(datos.get('ssid_wifi') or '').strip() or None
+        dns_primario = str(datos.get('dns_primario') or '').strip() or None
+        dns_secundario = str(datos.get('dns_secundario') or '').strip() or None
+
+        val_pot = eval_pot["valores"]
+        potencia_nap_ok = 1 if datos.get('potencia_nap_ok') in (True, 1, '1', 'true') else (0 if val_pot['potencia_nap_dbm'] is not None else None)
+        potencia_conector_ok = 1 if datos.get('potencia_conector_ok') in (True, 1, '1', 'true') else (0 if val_pot['potencia_conector_dbm'] is not None else None)
+        potencia_onu_ok = 1 if datos.get('potencia_onu_ok') in (True, 1, '1', 'true') else (0 if (val_pot['potencia_onu_rx_dbm'] is not None or val_pot['potencia_onu_tx_dbm'] is not None) else None)
+
+        checklist_raw = datos.get('checklist_json')
+        if isinstance(checklist_raw, dict):
+            checklist_json_str = json.dumps(checklist_raw, ensure_ascii=False)
+        elif isinstance(checklist_raw, str) and checklist_raw.strip():
+            checklist_json_str = checklist_raw.strip()
+        else:
+            checklist_json_str = None
 
         query = """
             UPDATE visitas_tecnicas 
@@ -719,7 +880,24 @@ def finalizar_visita(id_visita):
                 foto_extra_1 = %s,
                 foto_extra_2 = %s,
                 foto_extra_3 = %s,
-                foto_extra_4 = %s
+                foto_extra_4 = %s,
+                ssid_wifi = COALESCE(%s, ssid_wifi),
+                dns_primario = COALESCE(%s, dns_primario),
+                dns_secundario = COALESCE(%s, dns_secundario),
+                potencia_nap_dbm = %s,
+                potencia_nap_ok = %s,
+                potencia_conector_dbm = %s,
+                potencia_conector_ok = %s,
+                potencia_onu_rx_dbm = %s,
+                potencia_onu_tx_dbm = %s,
+                potencia_onu_ok = %s,
+                potencia_fuera_rango = %s,
+                checklist_json = COALESCE(%s, checklist_json),
+                borrador_tecnico_json = NULL,
+                borrador_actualizado_en = NULL,
+                tecnico_cierre = %s,
+                placa_cierre = %s,
+                token_rastreo = COALESCE(NULLIF(token_rastreo, ''), %s)
             WHERE id_visita = %s
         """
         cursor.execute(query, (
@@ -729,57 +907,24 @@ def finalizar_visita(id_visita):
             equipos_juntos_val, foto_equipos_filename, foto_equipos_2_filename,
             firma_final_filename,
             foto_extra_1_filename, foto_extra_2_filename, foto_extra_3_filename, foto_extra_4_filename,
+            ssid_wifi, dns_primario, dns_secundario,
+            val_pot['potencia_nap_dbm'], potencia_nap_ok,
+            val_pot['potencia_conector_dbm'], potencia_conector_ok,
+            val_pot['potencia_onu_rx_dbm'], val_pot['potencia_onu_tx_dbm'], potencia_onu_ok,
+            1 if eval_pot['fuera_rango'] else 0,
+            checklist_json_str,
+            tecnico_nombre,
+            placa_vehiculo if placa_vehiculo != 'S/P' else None,
+            token_rastreo_cierre,
             id_visita
         ))
-        
-        # Obtener el contrato y técnicos de esta visita
-        cursor.execute("SELECT contrato, tecnico_principal, tecnico_apoyo FROM visitas_tecnicas WHERE id_visita = %s", (id_visita,))
-        tec_row = cursor.fetchone()
-        tecnico_principal_visita = tec_row['tecnico_principal'] if tec_row else None
-        contrato_visita = tec_row['contrato'] if tec_row else None
 
-        # Opción 1: Determinar el técnico y la placa que efectivamente cierra la visita (usuario autenticado)
-        user_auth = obtener_usuario_autenticado()
-        tecnico_nombre = None
-        placa_vehiculo = 'S/P'
-
-        if user_auth and user_auth.get('username'):
-            auth_name = str(user_auth['username']).strip()
+        if otp_autorizacion_id:
             cursor.execute("""
-                SELECT nombre, COALESCE(NULLIF(placa_asignada_hoy, ''), placa_vehiculo, 'S/P') AS placa 
-                FROM tecnicos 
-                WHERE UPPER(TRIM(nombre)) = UPPER(TRIM(%s))
-                LIMIT 1
-            """, (auth_name,))
-            t_auth = cursor.fetchone()
-            if t_auth and t_auth['nombre']:
-                tecnico_nombre = t_auth['nombre']
-                if t_auth['placa'] and t_auth['placa'] != 'S/P':
-                    placa_vehiculo = t_auth['placa']
-
-        # Si el usuario autenticado no es un técnico registrado con placa, fallback al técnico principal
-        if not tecnico_nombre or placa_vehiculo == 'S/P':
-            if tecnico_principal_visita:
-                tecnico_nombre = tecnico_nombre or tecnico_principal_visita
-                cursor.execute("""
-                    SELECT COALESCE(NULLIF(placa_asignada_hoy, ''), placa_vehiculo, 'S/P') AS placa 
-                    FROM tecnicos 
-                    WHERE UPPER(TRIM(nombre)) = UPPER(TRIM(%s))
-                    LIMIT 1
-                """, (tecnico_principal_visita,))
-                placa_row = cursor.fetchone()
-                if placa_row and placa_row['placa'] and placa_row['placa'] != 'S/P':
-                    placa_vehiculo = placa_row['placa']
-
-        tecnico_nombre = tecnico_nombre or tecnico_principal_visita or 'S/P'
-
-        # Registrar en la visita quién realizó el cierre técnico y desde qué placa se descontaron materiales
-        cursor.execute("""
-            UPDATE visitas_tecnicas 
-            SET tecnico_cierre = %s,
-                placa_cierre = %s
-            WHERE id_visita = %s
-        """, (tecnico_nombre, placa_vehiculo if placa_vehiculo != 'S/P' else None, id_visita))
+                UPDATE visitas_autorizaciones_potencia
+                SET estado = 'USADO', fecha_uso = NOW()
+                WHERE id_autorizacion = %s
+            """, (otp_autorizacion_id,))
 
         # Auto-actualizar el inventario de equipos del cliente en directorio_clientes
         if contrato_visita:
@@ -804,21 +949,6 @@ def finalizar_visita(id_visita):
             ))
 
         # 2. Registrar materiales e inventario si existen (de forma idempotente)
-        materiales_agrupados = {}
-        if materiales_ids and cantidades:
-            for i in range(len(materiales_ids)):
-                try:
-                    id_m = int(materiales_ids[i])
-                    c_m = int(cantidades[i])
-                    if id_m > 0 and c_m > 0:
-                        materiales_agrupados[id_m] = materiales_agrupados.get(id_m, 0) + c_m
-                except (ValueError, TypeError):
-                    continue
-
-        # Si la visita ya tenía materiales previamente (ej. reintento o doble clic),
-        # revertimos el descuento previo en el inventario del vehículo antes de re-aplicar
-        cursor.execute("SELECT id_material, cantidad_usada FROM visitas_materiales WHERE id_visita = %s", (id_visita,))
-        materiales_previos = cursor.fetchall()
         if materiales_previos:
             if placa_vehiculo and placa_vehiculo != 'S/P':
                 for mp in materiales_previos:
@@ -940,7 +1070,15 @@ def finalizar_visita(id_visita):
             conexion.close()
             
     if request.is_json or request.headers.get('Accept') == 'application/json':
-        return jsonify({"status": "ok", "message": "Visita finalizada con éxito"})
+        return jsonify({
+            "status": "ok",
+            "message": "Visita finalizada con éxito",
+            "id_visita": id_visita,
+            "token_rastreo": token_rastreo_cierre if 'token_rastreo_cierre' in locals() else None,
+            "telefonos": (visita_actual.get('telefonos') if 'visita_actual' in locals() and visita_actual else '') or '',
+            "cliente": (visita_actual.get('cliente') if 'visita_actual' in locals() and visita_actual else '') or '',
+            "contrato": (visita_actual.get('contrato') if 'visita_actual' in locals() and visita_actual else '') or '',
+        })
     return redirect(request.referrer)
 
 # --- 5. RASTREO SILENCIOSO DEL GPS EN VIVO ---
@@ -1207,14 +1345,198 @@ def obtener_historial_cliente(nombre_cliente):
 
 @tecnico_bp.route('/api/app/version', methods=['GET'])
 def get_app_version():
+    conexion = get_db_connection()
+    if conexion:
+        cursor = conexion.cursor(dictionary=True)
+        try:
+            params = get_parametros_operativos(cursor)
+            latest_code = params.get("app_latest_version_code", 3)
+            min_code = params.get("app_min_version_code", 3)
+            return jsonify({
+                "status": "ok",
+                "version_code": latest_code,
+                "min_version_code": min_code,
+                "version_name": params.get("app_latest_version_name", "1.2.0"),
+                "apk_url": "/static/app/futurity_atlas.apk",
+                "release_notes": params.get("app_release_notes", ""),
+                "force_update": latest_code > min_code or min_code > 0
+            })
+        finally:
+            cursor.close()
+            conexion.close()
     return jsonify({
         "status": "ok",
         "version_code": 3,
+        "min_version_code": 3,
         "version_name": "1.2.0",
         "apk_url": "/static/app/futurity_atlas.apk",
-        "release_notes": "Sincronización continua de ubicación con pantalla apagada, telemetría de batería en tiempo real y soporte offline para visitas técnicas.",
+        "release_notes": "Checklist digital modular y telemetría mejorada.",
         "force_update": False
     })
+
+
+@tecnico_bp.route('/api/tecnico/visita/<int:id_visita>/borrador', methods=['GET', 'POST'])
+def gestionar_borrador_visita(id_visita):
+    usuario = obtener_usuario_autenticado()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+
+    conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cursor = conexion.cursor(dictionary=True)
+    try:
+        if request.method == 'GET':
+            cursor.execute("""
+                SELECT borrador_tecnico_json, borrador_actualizado_en
+                FROM visitas_tecnicas
+                WHERE id_visita = %s
+            """, (id_visita,))
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({"status": "error", "message": "Visita no encontrada"}), 404
+            borrador = None
+            if row.get('borrador_tecnico_json'):
+                try:
+                    borrador = json.loads(row['borrador_tecnico_json'])
+                except Exception:
+                    borrador = None
+            return jsonify({
+                "status": "ok",
+                "borrador": borrador,
+                "actualizado_en": row['borrador_actualizado_en'].isoformat() if row.get('borrador_actualizado_en') else None
+            })
+
+        data = request.get_json(silent=True) or {}
+        borrador_payload = data.get('borrador') or data
+        borrador_str = json.dumps(borrador_payload, ensure_ascii=False)
+        cursor.execute("""
+            UPDATE visitas_tecnicas
+            SET borrador_tecnico_json = %s,
+                borrador_actualizado_en = NOW()
+            WHERE id_visita = %s
+        """, (borrador_str, id_visita))
+        conexion.commit()
+        return jsonify({"status": "ok", "message": "Borrador sincronizado"})
+    except Exception as e:
+        conexion.rollback()
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
+@tecnico_bp.route('/api/tecnico/visita/<int:id_visita>/solicitar_autorizacion_potencia', methods=['POST'])
+def solicitar_autorizacion_potencia(id_visita):
+    usuario = obtener_usuario_autenticado()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+
+    datos = request.get_json(silent=True) or request.form
+    motivo_excepcion = str(datos.get('motivo_excepcion') or '').strip()
+    detalle_solicitud = str(datos.get('detalle_solicitud') or '').strip() or None
+    if not motivo_excepcion:
+        return jsonify({"status": "error", "message": "Debe indicar el motivo de la excepción de potencia."}), 400
+
+    nap = normalizar_dbm(datos.get('potencia_nap_dbm'))
+    conector = normalizar_dbm(datos.get('potencia_conector_dbm'))
+    onu_rx = normalizar_dbm(datos.get('potencia_onu_rx_dbm'))
+    onu_tx = normalizar_dbm(datos.get('potencia_onu_tx_dbm'))
+    tecnico_solicita = str(usuario.get('username') or 'Técnico').strip()
+
+    conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cursor = conexion.cursor(dictionary=True)
+    try:
+        cursor.execute("SELECT id_visita, contrato, cliente, sector FROM visitas_tecnicas WHERE id_visita = %s", (id_visita,))
+        visita = cursor.fetchone()
+        if not visita:
+            return jsonify({"status": "error", "message": "Visita no encontrada"}), 404
+
+        # Marcar solicitudes previas pendientes como expiradas para evitar confusión
+        cursor.execute("""
+            UPDATE visitas_autorizaciones_potencia
+            SET estado = 'EXPIRADO'
+            WHERE id_visita = %s AND estado = 'PENDIENTE'
+        """, (id_visita,))
+
+        cursor.execute("""
+            INSERT INTO visitas_autorizaciones_potencia
+            (id_visita, motivo_excepcion, detalle_solicitud, potencia_nap_dbm, potencia_conector_dbm,
+             potencia_onu_rx_dbm, potencia_onu_tx_dbm, tecnico_solicita, estado)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'PENDIENTE')
+        """, (id_visita, motivo_excepcion, detalle_solicitud, nap, conector, onu_rx, onu_tx, tecnico_solicita))
+        id_auth = cursor.lastrowid
+        conexion.commit()
+
+        msg = (
+            f"⚠️ *SOLICITUD AUTORIZACIÓN POTENCIA (VT-{id_visita})*\n"
+            f"👤 *Técnico:* {tecnico_solicita}\n"
+            f"🏠 *Cliente:* {visita.get('cliente')} (#{visita.get('contrato')})\n"
+            f"📍 *Sector:* {visita.get('sector') or 'N/D'}\n"
+            f"📉 *Lecturas:* NAP `{nap or '-'} dBm` | Conector `{conector or '-'} dBm` | ONU RX `{onu_rx or '-'} dBm` | TX `{onu_tx or '-'} dBm`\n"
+            f"📝 *Motivo:* {motivo_excepcion}\n"
+            f"{('💬 *Detalle:* ' + detalle_solicitud) if detalle_solicitud else ''}\n"
+            f"👉 Ingresa a *Atlas -> Visitas* para generar el código OTP de 6 dígitos."
+        )
+        telegram_res = enviar_alerta_telegram(msg)
+
+        return jsonify({
+            "status": "ok",
+            "id_autorizacion": id_auth,
+            "estado": "PENDIENTE",
+            "telegram": telegram_res,
+            "message": "Solicitud enviada a Supervisión (Admin/Asesor). Espera el código OTP de 6 dígitos."
+        })
+    except Exception as e:
+        conexion.rollback()
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
+@tecnico_bp.route('/api/tecnico/visita/<int:id_visita>/validar_otp_potencia', methods=['POST'])
+def validar_otp_potencia(id_visita):
+    usuario = obtener_usuario_autenticado()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+
+    datos = request.get_json(silent=True) or request.form
+    codigo_otp = str(datos.get('codigo_otp') or '').strip()
+    if len(codigo_otp) != 6 or not codigo_otp.isdigit():
+        return jsonify({"status": "error", "message": "Ingrese un código OTP válido de 6 dígitos."}), 400
+
+    conexion = get_db_connection()
+    if not conexion:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cursor = conexion.cursor(dictionary=True)
+    try:
+        cursor.execute("""
+            SELECT id_autorizacion, motivo_excepcion, aprobado_por, fecha_expiracion
+            FROM visitas_autorizaciones_potencia
+            WHERE id_visita = %s
+              AND codigo_otp = %s
+              AND estado = 'APROBADO'
+              AND (fecha_expiracion IS NULL OR fecha_expiracion >= NOW())
+            ORDER BY id_autorizacion DESC
+            LIMIT 1
+        """, (id_visita, codigo_otp))
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({"status": "error", "message": "Código OTP incorrecto, expirado o no corresponde a esta visita."}), 400
+        return jsonify({
+            "status": "ok",
+            "autorizado": True,
+            "id_autorizacion": row['id_autorizacion'],
+            "aprobado_por": row['aprobado_por'],
+            "motivo_excepcion": row['motivo_excepcion'],
+            "message": f"Código autorizado por {row['aprobado_por']}. Ya puedes finalizar la visita."
+        })
+    finally:
+        cursor.close()
+        conexion.close()
 
 
 @tecnico_bp.route('/api/tecnico/ping_global', methods=['POST'])

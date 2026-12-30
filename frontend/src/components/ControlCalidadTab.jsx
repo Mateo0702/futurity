@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import AuditoriaVisitasTab from './AuditoriaVisitasTab';
+import RevisionChecklistsTab from './RevisionChecklistsTab';
 import { GlassStatsCard, AnimatedTabPill } from './ui/MotionPrimitives';
 
 const PREGUNTAS_ARCOTEL = [
@@ -171,6 +172,7 @@ function ControlCalidadTab({ token }) {
       <div className="metricas-subtabs-bar" style={{ width: 'fit-content' }}>
         {[
           { id: 'auditoria-visitas', label: '📋 Auditoría de Visitas 24h', icon: 'fa-clipboard-check', color: 'var(--primary)' },
+          { id: 'revision-checklists', label: '✅ Revisión de Checklists', icon: 'fa-list-check', color: '#0284c7' },
           { id: 'momento-verdad', label: '📊 Momento de Verdad (En Caliente)', icon: 'fa-chart-simple', color: 'var(--primary)' }
         ].map((item) => {
           const isSubActive = subTab === item.id;
@@ -200,6 +202,8 @@ function ControlCalidadTab({ token }) {
 
       {subTab === 'auditoria-visitas' ? (
         <AuditoriaVisitasTab token={token} />
+      ) : subTab === 'revision-checklists' ? (
+        <RevisionChecklistsTab token={token} />
       ) : (
         <>
           {/* Hero Header */}

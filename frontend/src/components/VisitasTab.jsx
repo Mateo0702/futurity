@@ -2,10 +2,18 @@ import React, { useState, useEffect } from 'react';
 import CronogramaTimeline from './cronograma/CronogramaTimeline';
 import HorarioSelector from './HorarioSelector';
 import ReagendarPanel from './ReagendarPanel';
+import ChecklistDigitalModal from './ChecklistDigitalModal';
+import ExcepcionesPotenciaModal from './ExcepcionesPotenciaModal';
 
 function VisitasTab({ token, user, activeAreaProp }) {
   const isCalidadUser = (user?.rol === 'CALIDAD' || user?.role === 'CALIDAD');
   const isBodegaUser = (user?.rol === 'BODEGA' || user?.role === 'BODEGA' || user?.user_role === 'BODEGA');
+  const userRoleUpper = String(user?.rol || user?.role || user?.user_role || '').toUpperCase();
+  const canManageOtp = userRoleUpper === 'ADMIN' || userRoleUpper === 'ASESOR';
+
+  const [checklistModalVisitaId, setChecklistModalVisitaId] = useState(null);
+  const [showExcepcionesModal, setShowExcepcionesModal] = useState(false);
+  const [pendientesOtpCount, setPendientesOtpCount] = useState(0);
 
   const getTodayLocal = (d = new Date()) => {
     const year = d.getFullYear();
@@ -159,6 +167,25 @@ function VisitasTab({ token, user, activeAreaProp }) {
     };
     if (token) fetchTecnicos();
   }, [token]);
+
+  useEffect(() => {
+    if (!token || !canManageOtp) return;
+    const checkPendientesOtp = async () => {
+      try {
+        const res = await fetch('/api/admin/autorizaciones_potencia/pendientes', {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        const data = await res.json();
+        if (res.ok && data.status === 'success') {
+          const pends = (data.autorizaciones || []).filter(a => a.estado === 'PENDIENTE');
+          setPendientesOtpCount(pends.length);
+        }
+      } catch (_) {}
+    };
+    checkPendientesOtp();
+    const t = setInterval(checkPendientesOtp, 20000);
+    return () => clearInterval(t);
+  }, [token, canManageOtp]);
 
   const abrirModalCambioFO = (v) => {
     const manana = new Date();
@@ -619,6 +646,27 @@ function VisitasTab({ token, user, activeAreaProp }) {
               style={{ background: 'var(--primary)', color: 'white', border: 'none', padding: '8px 16px', borderRadius: '10px', fontWeight: 800, fontSize: '0.85rem', cursor: 'pointer' }}
             >
               Buscar
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowExcepcionesModal(true)}
+              style={{
+                background: pendientesOtpCount > 0 ? '#f59e0b' : 'var(--profile-bg)',
+                color: pendientesOtpCount > 0 ? '#0f172a' : 'var(--text-main)',
+                border: '1px solid var(--border-color)',
+                padding: '8px 14px',
+                borderRadius: '10px',
+                fontWeight: 800,
+                fontSize: '0.82rem',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px'
+              }}
+              title="Autorizaciones OTP y Reporte de Excepciones de Potencia"
+            >
+              ⚡ Excepciones / OTP {pendientesOtpCount > 0 ? `(${pendientesOtpCount})` : ''}
             </button>
           </form>
         </div>
@@ -1393,6 +1441,22 @@ function VisitasTab({ token, user, activeAreaProp }) {
                                     </div>
                                   )}
 
+                                  {/* Botón Ver Checklist Digital */}
+                                  {(v.estado === 'FINALIZADA' || v.checklist_json || v.potencia_fuera_rango === 1) && (
+                                    <div style={{ marginTop: '14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', background: 'rgba(2, 132, 199, 0.08)', border: '1px solid rgba(2, 132, 199, 0.25)', padding: '10px 14px', borderRadius: '10px' }}>
+                                      <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                                        📋 Checklist Técnico Digital {v.potencia_fuera_rango === 1 && <span style={{ color: '#ef4444', fontWeight: 900, marginLeft: '6px' }}>⚠️ Cerrada Fuera de Rango</span>}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => setChecklistModalVisitaId(v.id_visita)}
+                                        style={{ background: '#0284c7', color: 'white', border: 'none', padding: '7px 14px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 800, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                                      >
+                                        <i className="fa-solid fa-file-lines"></i> Ver Checklist Digital
+                                      </button>
+                                    </div>
+                                  )}
+
                                   {/* Botones de Acción (Editar, Reagendar, Reasignar, Cancelar) - Oculto para Bodega */}
                                   {!isBodegaUser && (v.estado === 'PENDIENTE' || v.estado === 'REAGENDADA' || v.estado === 'EN_RUTA') && (
                                     <div style={{ marginTop: '20px', borderTop: '1px solid var(--border-color)', paddingTop: '15px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -1936,6 +2000,25 @@ function VisitasTab({ token, user, activeAreaProp }) {
             </form>
           </div>
         </div>
+      )}
+
+      {checklistModalVisitaId && (
+        <ChecklistDigitalModal
+          idVisita={checklistModalVisitaId}
+          token={token}
+          user={user}
+          onClose={() => setChecklistModalVisitaId(null)}
+          onSavedSupervisor={() => fetchVisitas(fechaFiltro, buscarCliente, activeArea, true)}
+        />
+      )}
+
+      {showExcepcionesModal && (
+        <ExcepcionesPotenciaModal
+          token={token}
+          user={user}
+          onClose={() => setShowExcepcionesModal(false)}
+          onVerChecklist={(idV) => setChecklistModalVisitaId(idV)}
+        />
       )}
     </div>
   );

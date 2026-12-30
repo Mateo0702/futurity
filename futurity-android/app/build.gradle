@@ -16,6 +16,26 @@ android {
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
+    flavorDimensions += "env"
+    productFlavors {
+        prod {
+            dimension "env"
+            resValue "string", "app_name", "Futurity Atlas"
+            buildConfigField "boolean", "IS_DEV_BUILD", "false"
+        }
+        dev {
+            dimension "env"
+            applicationIdSuffix ".dev"
+            versionNameSuffix "-dev"
+            resValue "string", "app_name", "Atlas PRUEBAS"
+            buildConfigField "boolean", "IS_DEV_BUILD", "true"
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
@@ -40,19 +60,17 @@ dependencies {
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
 }
 
-// Tarea automatizada para copiar el APK al servidor web local
-tasks.register('copyApkToStatic', Copy) {
-    from 'build/outputs/apk/debug/'
-    include 'app-debug.apk'
+// Copia el APK de pruebas sin tocar el APK de producción (futurity_atlas.apk)
+tasks.register('copyDevApkToStatic', Copy) {
+    from 'build/outputs/apk/dev/debug/'
+    include 'app-dev-debug.apk'
     into '../../static/app/'
     rename { String filename ->
-        return 'futurity_atlas.apk'
+        return 'futurity_atlas_dev.apk'
     }
 }
 
 afterEvaluate {
-    tasks.named("assembleDebug").configure {
-        finalizedBy("copyApkToStatic")
-    }
+    tasks.findByName("assembleDevDebug")?.finalizedBy("copyDevApkToStatic")
 }
 
