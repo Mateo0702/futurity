@@ -1,6 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { GlassStatsCard, AnimatedTabPill } from './ui/MotionPrimitives';
+import RedMeshSubTab from './RedMeshSubTab';
+import { hasActionPermission } from '../utils/permissions';
+import {
+  getDataLabelsPlugins,
+  getChartThemeColors,
+  buildDoughnutOptions,
+  buildVerticalBarDatalabels,
+  buildHorizontalBarDatalabels,
+  buildLineDatalabels
+} from '../utils/chartHelpers';
 
 function MetricasTab({ token, user }) {
   // Date helpers
@@ -26,9 +36,12 @@ function MetricasTab({ token, user }) {
   const [tecnicosList, setTecnicosList] = useState([]);
   const [tipoGraficaVisitas, setTipoGraficaVisitas] = useState('problemas'); // 'problemas' | 'soluciones'
 
+  const canVerCalidadAtc = hasActionPermission(user, 'metricas.calidad_atc');
+  const canVerModernizacionMesh = hasActionPermission(user, 'metricas.modernizacion_y_mesh');
+
   // Subtab navigation - Default to calidad-atc for SUPERVISOR_ATC
   const [subTab, setSubTab] = useState(() => {
-    if (user?.rol === 'SUPERVISOR_ATC' || user?.role === 'SUPERVISOR_ATC') return 'calidad-atc';
+    if ((user?.rol === 'SUPERVISOR_ATC' || user?.role === 'SUPERVISOR_ATC') && canVerCalidadAtc) return 'calidad-atc';
     if (user?.rol === 'CALIDAD' || user?.role === 'CALIDAD') return 'tiempos';
     return 'visitas';
   }); // 'visitas', 'atenciones', 'tiempos', 'modernizacion', 'calidad-atc'
@@ -36,6 +49,8 @@ function MetricasTab({ token, user }) {
   // Call Center Advisor filter & data states
   const [asesorAtc, setAsesorAtc] = useState('TODOS');
   const [dataCalidadAtc, setDataCalidadAtc] = useState(null);
+  const [showMotivosDescarteModal, setShowMotivosDescarteModal] = useState(false);
+  const [busquedaMotivoDescarte, setBusquedaMotivoDescarte] = useState('');
 
   // Quick Date Range Helper
   const handleQuickDate = (period) => {
@@ -88,7 +103,7 @@ function MetricasTab({ token, user }) {
 
   // Chart references
   const chartsRef = useRef({});
-  
+
   // Canvas elements refs
   const canvasEstadosRef = useRef(null);
   const canvasEvolucionRef = useRef(null);
@@ -134,7 +149,15 @@ function MetricasTab({ token, user }) {
     chartsRef.current = {};
   };
 
+  const isDateRangeRequired = ['calidad-atc', 'visitas', 'atenciones', 'tiempos'].includes(subTab);
+  const isDateRangeInvalid = isDateRangeRequired && Boolean(desde && hasta && desde > hasta);
+
   const fetchMetrics = async () => {
+    if (isDateRangeInvalid) {
+      destroyAllCharts();
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     destroyAllCharts();
 
@@ -197,6 +220,9 @@ function MetricasTab({ token, user }) {
             renderModernizacionCharts(dataM);
           }, 150);
         }
+      } else if (subTab === 'red-mesh') {
+        setLoading(false);
+        return;
       } else if (subTab === 'calidad-atc') {
         // Fetch Calidad Call Center (Auditoría ATC) metrics
         const res = await fetch(`/api/atc/auditoria/metricas?fecha_inicio=${desde}&fecha_fin=${hasta}&asesor=${encodeURIComponent(asesorAtc)}`, {
@@ -249,9 +275,7 @@ function MetricasTab({ token, user }) {
     if (chartsRef.current.modBarras && typeof chartsRef.current.modBarras.destroy === 'function') {
       chartsRef.current.modBarras.destroy();
     }
-    const isDark = document.body.classList.contains('dark-mode');
-    const textColor = isDark ? '#f8fafc' : '#64748b';
-    const gridColor = isDark ? '#334155' : '#e2e8f0';
+    const { textColor, strongTextColor, gridColor } = getChartThemeColors();
 
     let modelos = data.modelos_top || [];
     if (filtro === 'HOMOLOGADO') {
@@ -263,6 +287,7 @@ function MetricasTab({ token, user }) {
     const ctx = canvasModernizacionBarrasRef.current.getContext('2d');
     chartsRef.current.modBarras = new window.Chart(ctx, {
       type: 'bar',
+      plugins: getDataLabelsPlugins(),
       data: {
         labels: modelos.map(m => m.modelo),
         datasets: [{
@@ -276,8 +301,17 @@ function MetricasTab({ token, user }) {
         indexAxis: 'y',
         responsive: true,
         maintainAspectRatio: false,
+        layout: { padding: { right: 86 } },
         plugins: {
           legend: { display: false },
+          datalabels: buildHorizontalBarDatalabels({
+            textColor: strongTextColor,
+            formatter: (val, ctxItem) => {
+              const item = modelos[ctxItem.dataIndex];
+              const cant = Number(val || 0).toLocaleString();
+              return item ? `${cant} (${item.porcentaje}%)` : cant;
+            }
+          }),
           tooltip: {
             callbacks: {
               label: (context) => {
@@ -293,14 +327,14 @@ function MetricasTab({ token, user }) {
           }
         },
         scales: {
-          x: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } },
-          y: { 
-            grid: { display: false }, 
-            ticks: { 
-              color: textColor, 
+          x: { beginAtZero: true, grace: '14%', grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } },
+          y: {
+            grid: { display: false },
+            ticks: {
+              color: textColor,
               font: { family: 'Inter', size: 9, weight: 600 },
               autoSkip: false
-            } 
+            }
           }
         }
       }
@@ -309,8 +343,6 @@ function MetricasTab({ token, user }) {
 
   const renderModernizacionCharts = (data) => {
     if (!window.Chart || !data) return;
-    const isDark = document.body.classList.contains('dark-mode');
-    const textColor = isDark ? '#f8fafc' : '#64748b';
 
     // 1. Doughnut: Homologados vs Obsoletos
     if (canvasModernizacionDoughnutRef.current && data.resumen_global) {
@@ -320,8 +352,9 @@ function MetricasTab({ token, user }) {
       const ctx = canvasModernizacionDoughnutRef.current.getContext('2d');
       chartsRef.current.modDoughnut = new window.Chart(ctx, {
         type: 'doughnut',
+        plugins: getDataLabelsPlugins(),
         data: {
-          labels: ['Equipos Homologados (Vigentes)', 'Equipos Por Cambiar (Obsoletos)'],
+          labels: ['Homologados (Vigentes)', 'Por Cambiar (Obsoletos)'],
           datasets: [{
             data: [
               data.resumen_global.homologados || 0,
@@ -331,17 +364,12 @@ function MetricasTab({ token, user }) {
             borderWidth: 0
           }]
         },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: {
-              position: 'bottom',
-              labels: { color: textColor, font: { family: 'Inter', weight: 600, size: 11 }, padding: 14 }
-            }
-          },
-          cutout: '68%'
-        }
+        options: buildDoughnutOptions({
+          legendPosition: 'bottom',
+          cutout: '66%',
+          legendFontSize: 11,
+          legendPadding: 14
+        })
       });
     }
 
@@ -362,9 +390,7 @@ function MetricasTab({ token, user }) {
   // Render Calidad Call Center (Auditoría ATC) Charts
   const renderCalidadAtcCharts = (data) => {
     if (!window.Chart || !data) return;
-    const isDark = document.body.classList.contains('dark-mode');
-    const textColor = isDark ? '#f8fafc' : '#64748b';
-    const gridColor = isDark ? '#334155' : '#e2e8f0';
+    const { isDark, textColor, strongTextColor, gridColor, surfaceBorder } = getChartThemeColors();
 
     const getShortName = (name = '') => {
       if (name.includes('Quezada') || name.includes('Guissella')) return 'Guissella Q.';
@@ -379,6 +405,7 @@ function MetricasTab({ token, user }) {
       const asesores = data.ranking_asesores;
       chartsRef.current.atcRanking = new window.Chart(ctx, {
         type: 'bar',
+        plugins: getDataLabelsPlugins(),
         data: {
           labels: asesores.map(a => getShortName(a.agente)),
           datasets: [
@@ -389,7 +416,11 @@ function MetricasTab({ token, user }) {
               borderColor: '#8b5cf6',
               borderWidth: 1,
               borderRadius: 8,
-              yAxisID: 'y'
+              yAxisID: 'y',
+              datalabels: buildVerticalBarDatalabels({
+                textColor: strongTextColor,
+                formatter: (v) => Number(v || 0).toFixed(1)
+              })
             },
             {
               label: 'Llamadas Evaluadas',
@@ -398,13 +429,15 @@ function MetricasTab({ token, user }) {
               borderColor: '#10b981',
               borderWidth: 1,
               borderRadius: 8,
-              yAxisID: 'y1'
+              yAxisID: 'y1',
+              datalabels: buildVerticalBarDatalabels({ textColor: strongTextColor })
             }
           ]
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
+          layout: { padding: { top: 26 } },
           plugins: {
             legend: {
               position: 'top',
@@ -429,9 +462,13 @@ function MetricasTab({ token, user }) {
               display: true,
               position: 'left',
               min: 0,
-              max: 10,
+              suggestedMax: 11,
               grid: { color: gridColor },
-              ticks: { color: textColor, font: { family: 'Inter', size: 10 } },
+              ticks: {
+                color: textColor,
+                font: { family: 'Inter', size: 10 },
+                callback: (val) => (val <= 10 ? val : '')
+              },
               title: { display: true, text: 'Nota Calidad', color: textColor, font: { size: 11, weight: 700 } }
             },
             y1: {
@@ -439,6 +476,7 @@ function MetricasTab({ token, user }) {
               display: true,
               position: 'right',
               beginAtZero: true,
+              grace: '15%',
               grid: { drawOnChartArea: false },
               ticks: { color: textColor, font: { family: 'Inter', size: 10 } },
               title: { display: true, text: 'N° Evaluadas', color: textColor, font: { size: 11, weight: 700 } }
@@ -448,11 +486,12 @@ function MetricasTab({ token, user }) {
       });
     }
 
-    // 2. Radar Chart: Competencias P1 a P6 por Asesor
+    // 2. Radar Chart: Competencias P1 a P6 por Asesor (etiquetas en vértices solo cuando se filtra 1 asesor)
     if (canvasAtcRadarRef.current && Array.isArray(data.ranking_asesores)) {
       const ctx = canvasAtcRadarRef.current.getContext('2d');
       const radarLabels = ['P1 Claridad', 'P2 Amabilidad', 'P3 Rapidez', 'P4 Efectividad', 'P5 Satisfacción', 'P6 Facilidad'];
-      
+      const mostrarValoresRadar = data.ranking_asesores.length === 1;
+
       const colors = [
         { border: '#ec4899', bg: 'rgba(236, 72, 153, 0.2)' },
         { border: '#3b82f6', bg: 'rgba(59, 130, 246, 0.2)' },
@@ -482,6 +521,7 @@ function MetricasTab({ token, user }) {
 
       chartsRef.current.atcRadar = new window.Chart(ctx, {
         type: 'radar',
+        plugins: mostrarValoresRadar ? getDataLabelsPlugins() : [],
         data: {
           labels: radarLabels,
           datasets: datasets
@@ -493,7 +533,15 @@ function MetricasTab({ token, user }) {
             legend: {
               position: 'top',
               labels: { color: textColor, font: { family: 'Inter', weight: 600, size: 11 } }
-            }
+            },
+            datalabels: mostrarValoresRadar ? {
+              color: strongTextColor,
+              backgroundColor: isDark ? 'rgba(15, 23, 42, 0.78)' : 'rgba(255, 255, 255, 0.85)',
+              borderRadius: 4,
+              padding: { top: 2, bottom: 2, left: 4, right: 4 },
+              font: { family: 'Inter', weight: '800', size: 10 },
+              formatter: (v) => Number(v || 0).toFixed(1)
+            } : { display: false }
           },
           scales: {
             r: {
@@ -513,8 +561,11 @@ function MetricasTab({ token, user }) {
     if (canvasAtcEvolucionRef.current && Array.isArray(data.evolucion_diaria)) {
       const ctx = canvasAtcEvolucionRef.current.getContext('2d');
       const evo = data.evolucion_diaria;
+      const notasArr = evo.map(e => e.promedio_dia);
+      const evalArr = evo.map(e => e.total_evaluadas);
       chartsRef.current.atcEvolucion = new window.Chart(ctx, {
         type: 'line',
+        plugins: getDataLabelsPlugins(),
         data: {
           labels: evo.map(e => {
             const parts = e.fecha.split('-');
@@ -523,7 +574,7 @@ function MetricasTab({ token, user }) {
           datasets: [
             {
               label: 'Nota Promedio Diaria',
-              data: evo.map(e => e.promedio_dia),
+              data: notasArr,
               borderColor: '#8b5cf6',
               backgroundColor: 'rgba(139, 92, 246, 0.1)',
               borderWidth: 2.5,
@@ -531,23 +582,36 @@ function MetricasTab({ token, user }) {
               fill: false,
               pointRadius: 3,
               pointHoverRadius: 6,
-              yAxisID: 'y'
+              yAxisID: 'y',
+              datalabels: buildLineDatalabels({
+                textColor: strongTextColor,
+                values: notasArr,
+                align: 'top',
+                colorByDataset: true
+              })
             },
             {
               label: 'Llamadas Auditadas',
-              data: evo.map(e => e.total_evaluadas),
+              data: evalArr,
               borderColor: '#38bdf8',
               backgroundColor: 'rgba(56, 189, 248, 0.25)',
               borderWidth: 1.5,
               fill: true,
               tension: 0.3,
-              yAxisID: 'y1'
+              yAxisID: 'y1',
+              datalabels: buildLineDatalabels({
+                textColor: strongTextColor,
+                values: evalArr,
+                align: 'bottom',
+                colorByDataset: true
+              })
             }
           ]
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
+          layout: { padding: { top: 22 } },
           plugins: {
             legend: {
               position: 'top',
@@ -563,15 +627,20 @@ function MetricasTab({ token, user }) {
               type: 'linear',
               position: 'left',
               min: 0,
-              max: 10,
+              suggestedMax: 11,
               grid: { color: gridColor },
-              ticks: { color: textColor, font: { family: 'Inter', size: 10 } },
+              ticks: {
+                color: textColor,
+                font: { family: 'Inter', size: 10 },
+                callback: (val) => (val <= 10 ? val : '')
+              },
               title: { display: true, text: 'Nota Promedio', color: textColor, font: { size: 11, weight: 700 } }
             },
             y1: {
               type: 'linear',
               position: 'right',
               beginAtZero: true,
+              grace: '15%',
               grid: { drawOnChartArea: false },
               ticks: { color: textColor, font: { family: 'Inter', size: 10 } },
               title: { display: true, text: 'Auditadas', color: textColor, font: { size: 11, weight: 700 } }
@@ -587,8 +656,9 @@ function MetricasTab({ token, user }) {
       const c = data.contactabilidad;
       chartsRef.current.atcContact = new window.Chart(ctx, {
         type: 'doughnut',
+        plugins: getDataLabelsPlugins(),
         data: {
-          labels: ['Contestó (Auditada)', 'No Contesta', 'No Auditar (Descarte)', 'Equivocado / Fuera Serv.', 'Pendientes'],
+          labels: ['Contestó (Auditada)', 'No Contesta', 'No Auditar', 'Equivocado / Fuera Serv.', 'Pendientes'],
           datasets: [{
             data: [
               c.contestaron || 0,
@@ -599,20 +669,15 @@ function MetricasTab({ token, user }) {
             ],
             backgroundColor: ['#10b981', '#f59e0b', '#64748b', '#ef4444', '#cbd5e1'],
             borderWidth: isDark ? 2 : 1,
-            borderColor: isDark ? '#1e293b' : '#ffffff'
+            borderColor: surfaceBorder
           }]
         },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: {
-              position: 'bottom',
-              labels: { color: textColor, font: { family: 'Inter', weight: 600, size: 11 }, padding: 10 }
-            }
-          },
-          cutout: '62%'
-        }
+        options: buildDoughnutOptions({
+          legendPosition: 'bottom',
+          cutout: '62%',
+          legendFontSize: 10,
+          legendPadding: 8
+        })
       });
     }
 
@@ -622,6 +687,7 @@ function MetricasTab({ token, user }) {
       const auditores = data.ranking_auditores;
       chartsRef.current.atcAuditores = new window.Chart(ctx, {
         type: 'bar',
+        plugins: getDataLabelsPlugins(),
         data: {
           labels: auditores.map(a => a.auditor || 'Sin Asignar'),
           datasets: [
@@ -648,11 +714,13 @@ function MetricasTab({ token, user }) {
         options: {
           responsive: true,
           maintainAspectRatio: false,
+          layout: { padding: { top: 24 } },
           plugins: {
             legend: {
               position: 'top',
               labels: { color: textColor, font: { family: 'Inter', weight: 600, size: 11 } }
-            }
+            },
+            datalabels: buildVerticalBarDatalabels({ textColor: strongTextColor })
           },
           scales: {
             x: {
@@ -661,6 +729,7 @@ function MetricasTab({ token, user }) {
             },
             y: {
               beginAtZero: true,
+              grace: '15%',
               grid: { color: gridColor },
               ticks: { color: textColor, font: { family: 'Inter' } }
             }
@@ -677,9 +746,7 @@ function MetricasTab({ token, user }) {
     }
 
     const ctx = canvasProblemasRef.current.getContext('2d');
-    const isDark = document.body.classList.contains('dark-mode');
-    const textColor = isDark ? '#f8fafc' : '#64748b';
-    const gridColor = isDark ? '#334155' : '#e2e8f0';
+    const { textColor, strongTextColor, gridColor } = getChartThemeColors();
 
     const isSol = tipo === 'soluciones';
     const items = isSol ? (data.soluciones || data.top_soluciones || []) : (data.problemas || data.top_problemas || []);
@@ -688,6 +755,7 @@ function MetricasTab({ token, user }) {
 
     chartsRef.current.problemas = new window.Chart(ctx, {
       type: 'bar',
+      plugins: getDataLabelsPlugins(),
       data: {
         labels,
         datasets: [{
@@ -699,8 +767,10 @@ function MetricasTab({ token, user }) {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        layout: { padding: { top: 24 } },
         plugins: {
           legend: { display: false },
+          datalabels: buildVerticalBarDatalabels({ textColor: strongTextColor }),
           tooltip: {
             callbacks: {
               label: (context) => ` ${context.parsed.y} visitas (${isSol ? 'Solución' : 'Problema'})`
@@ -709,7 +779,7 @@ function MetricasTab({ token, user }) {
         },
         scales: {
           x: { grid: { display: false }, ticks: { color: textColor, font: { family: 'Inter', size: 9 }, maxRotation: 25, minRotation: 0 } },
-          y: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 }, precision: 0 } }
+          y: { beginAtZero: true, grace: '15%', grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 }, precision: 0 } }
         }
       }
     });
@@ -724,15 +794,14 @@ function MetricasTab({ token, user }) {
 
   const renderVisitasCharts = (data) => {
     if (!window.Chart || !data) return;
-    const isDark = document.body.classList.contains('dark-mode');
-    const textColor = isDark ? '#f8fafc' : '#64748b';
-    const gridColor = isDark ? '#334155' : '#e2e8f0';
+    const { isDark, textColor, strongTextColor, gridColor, surfaceBorder } = getChartThemeColors();
 
     // 1. Estados
     if (canvasEstadosRef.current) {
       const ctx = canvasEstadosRef.current.getContext('2d');
       chartsRef.current.estados = new window.Chart(ctx, {
         type: 'doughnut',
+        plugins: getDataLabelsPlugins(),
         data: {
           labels: ['Completadas', 'Reagendadas', 'Canceladas', 'Pendientes'],
           datasets: [{
@@ -744,19 +813,15 @@ function MetricasTab({ token, user }) {
             ],
             backgroundColor: ['#10b981', '#3b82f6', '#ef4444', '#94a3b8'],
             borderWidth: isDark ? 2 : 1,
-            borderColor: isDark ? '#1e293b' : '#ffffff'
+            borderColor: surfaceBorder
           }]
         },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: {
-              position: 'right',
-              labels: { color: textColor, font: { family: 'Inter', weight: 600 } }
-            }
-          }
-        }
+        options: buildDoughnutOptions({
+          legendPosition: 'right',
+          cutout: '60%',
+          legendFontSize: 11,
+          legendPadding: 10
+        })
       });
     }
 
@@ -764,39 +829,55 @@ function MetricasTab({ token, user }) {
     if (canvasEvolucionRef.current) {
       const ctx = canvasEvolucionRef.current.getContext('2d');
       const evolucion = data.evolucion || [];
+      const compArr = evolucion.map(e => (e.completadas !== undefined ? e.completadas : (e.cantidad || 0)));
+      const totArr = evolucion.map(e => (e.total !== undefined ? e.total : (e.cantidad || 0)));
       chartsRef.current.evolucion = new window.Chart(ctx, {
         type: 'line',
+        plugins: getDataLabelsPlugins(),
         data: {
           labels: evolucion.map(e => e.label),
           datasets: [
             {
               label: 'Completadas',
-              data: evolucion.map(e => (e.completadas !== undefined ? e.completadas : (e.cantidad || 0))),
+              data: compArr,
               borderColor: '#10b981',
               backgroundColor: 'rgba(16, 185, 129, 0.1)',
               borderWidth: 2,
               fill: true,
-              tension: 0.3
+              tension: 0.3,
+              datalabels: buildLineDatalabels({
+                textColor: strongTextColor,
+                values: compArr,
+                align: 'bottom',
+                colorByDataset: true
+              })
             },
             {
               label: 'Total Visitas',
-              data: evolucion.map(e => (e.total !== undefined ? e.total : (e.cantidad || 0))),
+              data: totArr,
               borderColor: '#6366f1',
               borderWidth: 2,
               fill: false,
-              tension: 0.3
+              tension: 0.3,
+              datalabels: buildLineDatalabels({
+                textColor: strongTextColor,
+                values: totArr,
+                align: 'top',
+                colorByDataset: true
+              })
             }
           ]
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
+          layout: { padding: { top: 22 } },
           plugins: {
-            legend: { labels: { color: textColor, font: { family: 'Inter', size: 9, weight: 600 } } }
+            legend: { labels: { color: textColor, font: { family: 'Inter', size: 10, weight: 600 } } }
           },
           scales: {
             x: { grid: { display: false }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } },
-            y: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } }
+            y: { beginAtZero: true, grace: '15%', grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } }
           }
         }
       });
@@ -809,9 +890,7 @@ function MetricasTab({ token, user }) {
   // Render Atenciones Charts
   const renderAtencionesCharts = (data) => {
     if (!window.Chart || !data) return;
-    const isDark = document.body.classList.contains('dark-mode');
-    const textColor = isDark ? '#f8fafc' : '#64748b';
-    const gridColor = isDark ? '#334155' : '#e2e8f0';
+    const { isDark, textColor, strongTextColor, gridColor, surfaceBorder } = getChartThemeColors();
 
     // 1. Canales
     if (canvasCanalesRef.current) {
@@ -820,25 +899,22 @@ function MetricasTab({ token, user }) {
       const values = Object.values(data.medios || {});
       chartsRef.current.canales = new window.Chart(ctx, {
         type: 'doughnut',
+        plugins: getDataLabelsPlugins(),
         data: {
           labels,
           datasets: [{
             data: values,
             backgroundColor: ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899', '#94a3b8'],
             borderWidth: isDark ? 2 : 1,
-            borderColor: isDark ? '#1e293b' : '#ffffff'
+            borderColor: surfaceBorder
           }]
         },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: {
-              position: 'right',
-              labels: { color: textColor, font: { family: 'Inter', weight: 600 } }
-            }
-          }
-        }
+        options: buildDoughnutOptions({
+          legendPosition: 'right',
+          cutout: '60%',
+          legendFontSize: 11,
+          legendPadding: 10
+        })
       });
     }
 
@@ -846,13 +922,15 @@ function MetricasTab({ token, user }) {
     if (canvasAtenEvolucionRef.current) {
       const ctx = canvasAtenEvolucionRef.current.getContext('2d');
       const evolucion = data.evolucion || [];
+      const atenArr = evolucion.map(e => (e.total !== undefined ? e.total : (e.cantidad || 0)));
       chartsRef.current.atenEvolucion = new window.Chart(ctx, {
         type: 'line',
+        plugins: getDataLabelsPlugins(),
         data: {
           labels: evolucion.map(e => e.label),
           datasets: [{
             label: 'Atenciones',
-            data: evolucion.map(e => (e.total !== undefined ? e.total : (e.cantidad || 0))),
+            data: atenArr,
             borderColor: '#6366f1',
             backgroundColor: 'rgba(99, 102, 241, 0.1)',
             borderWidth: 2,
@@ -863,10 +941,19 @@ function MetricasTab({ token, user }) {
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          plugins: { legend: { display: false } },
+          layout: { padding: { top: 22 } },
+          plugins: {
+            legend: { display: false },
+            datalabels: buildLineDatalabels({
+              textColor: strongTextColor,
+              values: atenArr,
+              align: 'top',
+              colorByDataset: true
+            })
+          },
           scales: {
             x: { grid: { display: false }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } },
-            y: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } }
+            y: { beginAtZero: true, grace: '15%', grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } }
           }
         }
       });
@@ -878,6 +965,7 @@ function MetricasTab({ token, user }) {
       const motivos = data.motivos || [];
       chartsRef.current.atenMotivos = new window.Chart(ctx, {
         type: 'bar',
+        plugins: getDataLabelsPlugins(),
         data: {
           labels: motivos.map(m => m.motivo),
           datasets: [{
@@ -889,10 +977,14 @@ function MetricasTab({ token, user }) {
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          plugins: { legend: { display: false } },
+          layout: { padding: { top: 24 } },
+          plugins: {
+            legend: { display: false },
+            datalabels: buildVerticalBarDatalabels({ textColor: strongTextColor })
+          },
           scales: {
             x: { grid: { display: false }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } },
-            y: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } }
+            y: { beginAtZero: true, grace: '15%', grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } }
           }
         }
       });
@@ -904,6 +996,7 @@ function MetricasTab({ token, user }) {
       const solicitudes = data.solicitudes || [];
       chartsRef.current.atenSolicitudes = new window.Chart(ctx, {
         type: 'bar',
+        plugins: getDataLabelsPlugins(),
         data: {
           labels: solicitudes.map(s => s.solicitud),
           datasets: [{
@@ -916,9 +1009,13 @@ function MetricasTab({ token, user }) {
           indexAxis: 'y',
           responsive: true,
           maintainAspectRatio: false,
-          plugins: { legend: { display: false } },
+          layout: { padding: { right: 54 } },
+          plugins: {
+            legend: { display: false },
+            datalabels: buildHorizontalBarDatalabels({ textColor: strongTextColor })
+          },
           scales: {
-            x: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } },
+            x: { beginAtZero: true, grace: '15%', grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } },
             y: { grid: { display: false }, ticks: { color: textColor, font: { family: 'Inter', size: 9, weight: 600 } } }
           }
         }
@@ -929,9 +1026,7 @@ function MetricasTab({ token, user }) {
   // Render Tiempos Charts
   const renderTiemposCharts = (data) => {
     if (!window.Chart || !data) return;
-    const isDark = document.body.classList.contains('dark-mode');
-    const textColor = isDark ? '#f8fafc' : '#64748b';
-    const gridColor = isDark ? '#334155' : '#e2e8f0';
+    const { textColor, strongTextColor, gridColor } = getChartThemeColors();
 
     // 1. Comparativa
     if (canvasComparativaTiemposRef.current && tecnico === 'TODOS') {
@@ -939,6 +1034,7 @@ function MetricasTab({ token, user }) {
       const comparativa = data.comparativa_tecnicos || [];
       chartsRef.current.comparativaTiempos = new window.Chart(ctx, {
         type: 'bar',
+        plugins: getDataLabelsPlugins(),
         data: {
           labels: comparativa.map(t => t.tecnico),
           datasets: [
@@ -959,15 +1055,21 @@ function MetricasTab({ token, user }) {
         options: {
           responsive: true,
           maintainAspectRatio: false,
+          layout: { padding: { top: 24 } },
           plugins: {
             legend: {
               position: 'top',
               labels: { color: textColor, font: { family: 'Inter', weight: 600, size: 10 } }
-            }
+            },
+            datalabels: buildVerticalBarDatalabels({
+              textColor: strongTextColor,
+              fontSize: 9,
+              formatter: (v) => `${Math.round(Number(v || 0))}m`
+            })
           },
           scales: {
             x: { grid: { display: false }, ticks: { color: textColor, font: { family: 'Inter', size: 9, weight: 600 } } },
-            y: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } }
+            y: { beginAtZero: true, grace: '15%', grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } }
           }
         }
       });
@@ -979,6 +1081,7 @@ function MetricasTab({ token, user }) {
       const tiemposP = data.tiempos_problemas || [];
       chartsRef.current.tiemposProblema = new window.Chart(ctx, {
         type: 'bar',
+        plugins: getDataLabelsPlugins(),
         data: {
           labels: tiemposP.map(p => p.categoria),
           datasets: [{
@@ -992,9 +1095,16 @@ function MetricasTab({ token, user }) {
           indexAxis: 'y',
           responsive: true,
           maintainAspectRatio: false,
-          plugins: { legend: { display: false } },
+          layout: { padding: { right: 60 } },
+          plugins: {
+            legend: { display: false },
+            datalabels: buildHorizontalBarDatalabels({
+              textColor: strongTextColor,
+              formatter: (v) => `${Math.round(Number(v || 0))} min`
+            })
+          },
           scales: {
-            x: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } },
+            x: { beginAtZero: true, grace: '15%', grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } },
             y: { grid: { display: false }, ticks: { color: textColor, font: { family: 'Inter', size: 9, weight: 600 } } }
           }
         }
@@ -1005,38 +1115,56 @@ function MetricasTab({ token, user }) {
     if (canvasEvolucionTiemposRef.current) {
       const ctx = canvasEvolucionTiemposRef.current.getContext('2d');
       const evolucion = data.evolucion || [];
+      const trasArr = evolucion.map(e => e.avg_traslado);
+      const sitArr = evolucion.map(e => e.avg_resolucion);
       chartsRef.current.evolucionTiempos = new window.Chart(ctx, {
         type: 'line',
+        plugins: getDataLabelsPlugins(),
         data: {
           labels: evolucion.map(e => e.label),
           datasets: [
             {
               label: 'Promedio Traslado',
-              data: evolucion.map(e => e.avg_traslado),
+              data: trasArr,
               borderColor: '#3b82f6',
               borderWidth: 2.5,
               fill: false,
-              tension: 0.3
+              tension: 0.3,
+              datalabels: buildLineDatalabels({
+                textColor: strongTextColor,
+                values: trasArr,
+                suffix: 'm',
+                align: 'bottom',
+                colorByDataset: true
+              })
             },
             {
               label: 'Promedio en Sitio',
-              data: evolucion.map(e => e.avg_resolucion),
+              data: sitArr,
               borderColor: '#10b981',
               borderWidth: 2.5,
               fill: false,
-              tension: 0.3
+              tension: 0.3,
+              datalabels: buildLineDatalabels({
+                textColor: strongTextColor,
+                values: sitArr,
+                suffix: 'm',
+                align: 'top',
+                colorByDataset: true
+              })
             }
           ]
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
+          layout: { padding: { top: 22 } },
           plugins: {
-            legend: { labels: { color: textColor, font: { family: 'Inter', size: 9, weight: 600 } } }
+            legend: { labels: { color: textColor, font: { family: 'Inter', size: 10, weight: 600 } } }
           },
           scales: {
             x: { grid: { display: false }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } },
-            y: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } }
+            y: { beginAtZero: true, grace: '15%', grid: { color: gridColor }, ticks: { color: textColor, font: { family: 'Inter', size: 9 } } }
           }
         }
       });
@@ -1134,122 +1262,131 @@ function MetricasTab({ token, user }) {
         <p style={{ marginTop: '5px', color: 'var(--sidebar-text)', fontSize: '0.95rem', fontWeight: 500 }}>Análisis de rendimiento global y seguimiento detallado por contrato.</p>
       </div>
 
-      {/* Date and Tech Filters */}
-      <div className="card" style={{ background: 'var(--card-bg)', padding: '20px', borderRadius: '20px', marginBottom: '25px', border: '1px solid var(--border-color)', display: 'flex', flexWrap: 'wrap', gap: '15px', alignItems: 'flex-end' }}>
-        <div style={{ flex: 1, minWidth: '150px' }}>
-          <label style={{ fontSize: '0.75rem', fontWeight: 'bold', color: 'var(--sidebar-text)', display: 'block', marginBottom: '6px' }}>Desde:</label>
-          <input
-            type="date"
-            value={desde}
-            onChange={(e) => setDesde(e.target.value)}
-            className="form-control"
-            style={{ padding: '10px', width: '100%', borderRadius: '10px', border: '1px solid var(--border-color)', fontWeight: 600 }}
-          />
-        </div>
-        <div style={{ flex: 1, minWidth: '150px' }}>
-          <label style={{ fontSize: '0.75rem', fontWeight: 'bold', color: 'var(--sidebar-text)', display: 'block', marginBottom: '6px' }}>Hasta:</label>
-          <input
-            type="date"
-            value={hasta}
-            onChange={(e) => setHasta(e.target.value)}
-            className="form-control"
-            style={{ padding: '10px', width: '100%', borderRadius: '10px', border: '1px solid var(--border-color)', fontWeight: 600 }}
-          />
-        </div>
-
-        {/* Conditional Filter: Call Center Asesor for calidad-atc, Técnico for other subtabs */}
-        {subTab === 'calidad-atc' ? (
-          <div style={{ flex: 1.5, minWidth: '220px' }}>
-            <label style={{ fontSize: '0.75rem', fontWeight: 'bold', color: 'var(--sidebar-text)', display: 'block', marginBottom: '6px' }}>
-              <i className="fa-solid fa-headset" style={{ color: '#8b5cf6', marginRight: '5px' }}></i> Asesor Call Center:
-            </label>
-            <select
-              value={asesorAtc}
-              onChange={(e) => setAsesorAtc(e.target.value)}
+      {/* Contextual Date and Person Filters (oculto en pestañas globales de inventario) */}
+      {['calidad-atc', 'visitas', 'atenciones', 'tiempos'].includes(subTab) && (
+        <div className="card" style={{ background: 'var(--card-bg)', padding: '20px', borderRadius: '20px', marginBottom: '25px', border: '1px solid var(--border-color)', display: 'flex', flexWrap: 'wrap', gap: '15px', alignItems: 'flex-end' }}>
+          <div style={{ flex: 1, minWidth: '150px' }}>
+            <label style={{ fontSize: '0.75rem', fontWeight: 'bold', color: 'var(--sidebar-text)', display: 'block', marginBottom: '6px' }}>Desde:</label>
+            <input
+              type="date"
+              value={desde}
+              onChange={(e) => setDesde(e.target.value)}
               className="form-control"
-              style={{ padding: '10px', width: '100%', borderRadius: '10px', border: '1px solid var(--border-color)', fontWeight: 600 }}
-            >
-              <option value="TODOS">👥 Todos los Asesores Call Center</option>
-              <option value="CC. Mateo Samaniego">👨‍💼 CC. Mateo Samaniego</option>
-              <option value="CC. Guissella Quezada">👩‍💼 CC. Guissella Quezada</option>
-              <option value="CC. Luis Saenz">👨‍💼 CC. Luis Saenz</option>
-            </select>
+              style={{ padding: '10px', width: '100%', borderRadius: '10px', border: isDateRangeInvalid ? '1.5px solid #ef4444' : '1px solid var(--border-color)', fontWeight: 600 }}
+            />
           </div>
-        ) : (
-          <div style={{ flex: 1.5, minWidth: '200px' }}>
-            <label style={{ fontSize: '0.75rem', fontWeight: 'bold', color: 'var(--sidebar-text)', display: 'block', marginBottom: '6px' }}>Técnico Responsable:</label>
-            <select
-              value={tecnico}
-              onChange={(e) => setTecnico(e.target.value)}
+          <div style={{ flex: 1, minWidth: '150px' }}>
+            <label style={{ fontSize: '0.75rem', fontWeight: 'bold', color: 'var(--sidebar-text)', display: 'block', marginBottom: '6px' }}>Hasta:</label>
+            <input
+              type="date"
+              value={hasta}
+              onChange={(e) => setHasta(e.target.value)}
               className="form-control"
-              style={{ padding: '10px', width: '100%', borderRadius: '10px', border: '1px solid var(--border-color)', fontWeight: 600 }}
-            >
-              <option value="TODOS">👥 Todos los Técnicos</option>
-              {tecnicosList.map((t, idx) => (
-                <option key={idx} value={t}>👤 {t}</option>
-              ))}
-            </select>
+              style={{ padding: '10px', width: '100%', borderRadius: '10px', border: isDateRangeInvalid ? '1.5px solid #ef4444' : '1px solid var(--border-color)', fontWeight: 600 }}
+            />
           </div>
-        )}
 
-        {/* Quick Date Pills */}
-        <div style={{ width: '100%', display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '5px', alignItems: 'center' }}>
-          <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', marginRight: '5px' }}>
-            <i className="fa-solid fa-bolt" style={{ color: '#f59e0b', marginRight: '4px' }}></i> Atajos de Fecha:
-          </span>
-          <button
-            type="button"
-            onClick={() => handleQuickDate('este-mes')}
-            style={{
-              padding: '6px 14px', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer', border: '1px solid var(--border-color)',
-              background: 'var(--profile-bg)', color: 'var(--text-main)', transition: 'all 0.15s'
-            }}
-          >
-            📅 Este Mes
-          </button>
-          <button
-            type="button"
-            onClick={() => handleQuickDate('mes-anterior')}
-            style={{
-              padding: '6px 14px', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer', border: '1px solid var(--border-color)',
-              background: 'var(--profile-bg)', color: 'var(--text-main)', transition: 'all 0.15s'
-            }}
-          >
-            ⏮️ Mes Anterior
-          </button>
-          <button
-            type="button"
-            onClick={() => handleQuickDate('30-dias')}
-            style={{
-              padding: '6px 14px', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer', border: '1px solid var(--border-color)',
-              background: 'var(--profile-bg)', color: 'var(--text-main)', transition: 'all 0.15s'
-            }}
-          >
-            ⚡ Últimos 30 días
-          </button>
-          <button
-            type="button"
-            onClick={() => handleQuickDate('90-dias')}
-            style={{
-              padding: '6px 14px', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer', border: '1px solid var(--border-color)',
-              background: 'var(--profile-bg)', color: 'var(--text-main)', transition: 'all 0.15s'
-            }}
-          >
-            🗓️ Últimos 90 días
-          </button>
+          {/* Conditional Filter: Call Center Asesor for calidad-atc, Técnico only for visitas / tiempos */}
+          {subTab === 'calidad-atc' && (
+            <div style={{ flex: 1.5, minWidth: '220px' }}>
+              <label style={{ fontSize: '0.75rem', fontWeight: 'bold', color: 'var(--sidebar-text)', display: 'block', marginBottom: '6px' }}>
+                <i className="fa-solid fa-headset" style={{ color: '#8b5cf6', marginRight: '5px' }}></i> Asesor Call Center:
+              </label>
+              <select
+                value={asesorAtc}
+                onChange={(e) => setAsesorAtc(e.target.value)}
+                className="form-control"
+                style={{ padding: '10px', width: '100%', borderRadius: '10px', border: '1px solid var(--border-color)', fontWeight: 600 }}
+              >
+                <option value="TODOS">👥 Todos los Asesores Call Center</option>
+                <option value="CC. Mateo Samaniego">👨‍💼 CC. Mateo Samaniego</option>
+                <option value="CC. Guissella Quezada">👩‍💼 CC. Guissella Quezada</option>
+                <option value="CC. Luis Saenz">👨‍💼 CC. Luis Saenz</option>
+              </select>
+            </div>
+          )}
+
+          {(subTab === 'visitas' || subTab === 'tiempos') && (
+            <div style={{ flex: 1.5, minWidth: '200px' }}>
+              <label style={{ fontSize: '0.75rem', fontWeight: 'bold', color: 'var(--sidebar-text)', display: 'block', marginBottom: '6px' }}>Técnico Responsable:</label>
+              <select
+                value={tecnico}
+                onChange={(e) => setTecnico(e.target.value)}
+                className="form-control"
+                style={{ padding: '10px', width: '100%', borderRadius: '10px', border: '1px solid var(--border-color)', fontWeight: 600 }}
+              >
+                <option value="TODOS">👥 Todos los Técnicos</option>
+                {tecnicosList.map((t, idx) => (
+                  <option key={idx} value={t}>👤 {t}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Quick Date Pills */}
+          <div style={{ width: '100%', display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '5px', alignItems: 'center' }}>
+            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--sidebar-text)', marginRight: '5px' }}>
+              <i className="fa-solid fa-bolt" style={{ color: '#f59e0b', marginRight: '4px' }}></i> Atajos de Fecha:
+            </span>
+            <button
+              type="button"
+              onClick={() => handleQuickDate('este-mes')}
+              style={{
+                padding: '6px 14px', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer', border: '1px solid var(--border-color)',
+                background: 'var(--profile-bg)', color: 'var(--text-main)', transition: 'all 0.15s'
+              }}
+            >
+              📅 Este Mes
+            </button>
+            <button
+              type="button"
+              onClick={() => handleQuickDate('mes-anterior')}
+              style={{
+                padding: '6px 14px', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer', border: '1px solid var(--border-color)',
+                background: 'var(--profile-bg)', color: 'var(--text-main)', transition: 'all 0.15s'
+              }}
+            >
+              ⏮️ Mes Anterior
+            </button>
+            <button
+              type="button"
+              onClick={() => handleQuickDate('30-dias')}
+              style={{
+                padding: '6px 14px', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer', border: '1px solid var(--border-color)',
+                background: 'var(--profile-bg)', color: 'var(--text-main)', transition: 'all 0.15s'
+              }}
+            >
+              ⚡ Últimos 30 días
+            </button>
+            <button
+              type="button"
+              onClick={() => handleQuickDate('90-dias')}
+              style={{
+                padding: '6px 14px', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer', border: '1px solid var(--border-color)',
+                background: 'var(--profile-bg)', color: 'var(--text-main)', transition: 'all 0.15s'
+              }}
+            >
+              🗓️ Últimos 90 días
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Sub-tabs bar */}
       <div className="metricas-subtabs-bar">
         {[
-          ...(['ADMIN', 'SUPERVISOR_ATC'].includes(role)
+          ...(canVerCalidadAtc
             ? [{ id: 'calidad-atc', label: 'Calidad Call Center', icon: 'fa-star', activeColor: '#8b5cf6' }]
             : []),
           { id: 'visitas', label: 'Visitas Técnicas (VT)', icon: 'fa-truck-ramp-box', activeColor: 'var(--primary)' },
           { id: 'atenciones', label: 'Atenciones Diarias', icon: 'fa-headset', activeColor: 'var(--primary)' },
           { id: 'tiempos', label: 'Tiempos y Rendimiento', icon: 'fa-clock', activeColor: 'var(--primary)' },
-          { id: 'modernizacion', label: 'Plan Modernización de Equipos', icon: 'fa-microchip', activeColor: '#e11d48' }
+          ...(canVerModernizacionMesh
+            ? [
+                { id: 'modernizacion', label: 'Plan Modernización de Equipos', icon: 'fa-microchip', activeColor: '#e11d48' },
+                { id: 'red-mesh', label: 'Red Mesh', icon: 'fa-diagram-project', activeColor: '#7c3aed' }
+              ]
+            : [])
         ].map((tabItem) => {
           const isSubActive = subTab === tabItem.id;
           return (
@@ -1287,8 +1424,45 @@ function MetricasTab({ token, user }) {
         </div>
       )}
 
+      {/* Invalid Date Range Banner */}
+      {!loading && isDateRangeInvalid && (
+        <div style={{
+          background: 'rgba(239, 68, 68, 0.08)',
+          border: '1.5px solid rgba(239, 68, 68, 0.45)',
+          borderRadius: '18px',
+          padding: '28px 24px',
+          marginBottom: '25px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '16px'
+        }}>
+          <div style={{
+            width: '46px',
+            height: '46px',
+            borderRadius: '12px',
+            background: 'rgba(239, 68, 68, 0.16)',
+            color: '#dc2626',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: '1.35rem',
+            flexShrink: 0
+          }}>
+            <i className="fa-solid fa-calendar-xmark"></i>
+          </div>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: '#dc2626' }}>
+              Rango de fechas inválido ("Desde" es mayor que "Hasta")
+            </h3>
+            <p style={{ margin: '4px 0 0 0', fontSize: '0.88rem', color: 'var(--text-main)', fontWeight: 500 }}>
+              Seleccionaste desde <strong>{desde}</strong> hasta <strong>{hasta}</strong>. La fecha inicial debe ser menor o igual a la fecha final para consultar las métricas.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Dashboard Sub-tab panels */}
-      {!loading && (
+      {!loading && !isDateRangeInvalid && (
         <div style={{ marginBottom: '25px' }}>
           {/* 1. VISITAS SUBTAB */}
           {subTab === 'visitas' && dataVisitas && (
@@ -1305,12 +1479,12 @@ function MetricasTab({ token, user }) {
                   </div>
                 </GlassStatsCard>
                 <GlassStatsCard delay={0.05}>
-                  <div className="metric-kpi-icon" style={{ background: 'rgba(16,185,129,0.1)', color: '#10b981' }}>
-                    <i className="fa-solid fa-circle-check"></i>
+                  <div className="metric-kpi-icon" style={{ background: 'rgba(139, 92, 246, 0.12)', color: '#7c3aed' }}>
+                    <i className="fa-solid fa-diagram-project"></i>
                   </div>
                   <div className="metric-kpi-info">
-                    <h3 style={{ color: 'var(--text-main)' }}>{dataVisitas.kpis?.tasa_efectividad || 0}%</h3>
-                    <p>Efectividad</p>
+                    <h3 style={{ color: 'var(--text-main)' }}>{dataVisitas.kpis?.segundas_zonas ?? 0}</h3>
+                    <p>Segundas Zonas Instaladas</p>
                   </div>
                 </GlassStatsCard>
                 <GlassStatsCard delay={0.1}>
@@ -1332,7 +1506,7 @@ function MetricasTab({ token, user }) {
                     <h4 style={{ margin: '0 0 15px 0', fontSize: '0.85rem', color: 'var(--sidebar-text)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                       <i className="fa-solid fa-chart-pie" style={{ color: '#64748b', marginRight: '8px' }}></i> Estados de Visitas
                     </h4>
-                    <div style={{ position: 'relative', height: '180px', flex: 1 }}>
+                    <div style={{ position: 'relative', height: '210px', flex: 1 }}>
                       <canvas ref={canvasEstadosRef} id="chartEstados"></canvas>
                     </div>
                   </div>
@@ -1367,7 +1541,7 @@ function MetricasTab({ token, user }) {
                     <h4 style={{ margin: '0 0 15px 0', fontSize: '0.85rem', color: 'var(--sidebar-text)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                       <i className="fa-solid fa-chart-line" style={{ color: '#dc2626', marginRight: '8px' }}></i> Evolución de Visitas (Semanas)
                     </h4>
-                    <div style={{ position: 'relative', height: '160px', flex: 1 }}>
+                    <div style={{ position: 'relative', height: '205px', flex: 1 }}>
                       <canvas ref={canvasEvolucionRef} id="chartEvolucionGlobal"></canvas>
                     </div>
                   </div>
@@ -1418,7 +1592,7 @@ function MetricasTab({ token, user }) {
                         </button>
                       </div>
                     </div>
-                    <div style={{ position: 'relative', height: '160px', flex: 1 }}>
+                    <div style={{ position: 'relative', height: '210px', flex: 1 }}>
                       <canvas ref={canvasProblemasRef} id="chartProblemasComunes"></canvas>
                     </div>
                   </div>
@@ -1482,7 +1656,7 @@ function MetricasTab({ token, user }) {
                     <h4 style={{ margin: '0 0 15px 0', fontSize: '0.85rem', color: 'var(--sidebar-text)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                       <i className="fa-solid fa-comments" style={{ marginRight: '8px' }}></i> Canales de Atención
                     </h4>
-                    <div style={{ position: 'relative', height: '180px', flex: 1 }}>
+                    <div style={{ position: 'relative', height: '210px', flex: 1 }}>
                       <canvas ref={canvasCanalesRef} id="chartCanales"></canvas>
                     </div>
                   </div>
@@ -1491,7 +1665,7 @@ function MetricasTab({ token, user }) {
                     <h4 style={{ margin: '0 0 15px 0', fontSize: '0.85rem', color: 'var(--sidebar-text)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                       <i className="fa-solid fa-list-check" style={{ marginRight: '8px' }}></i> Motivos de Consulta
                     </h4>
-                    <div style={{ position: 'relative', height: '180px', flex: 1 }}>
+                    <div style={{ position: 'relative', height: '210px', flex: 1 }}>
                       <canvas ref={canvasAtenMotivosRef} id="chartAtenMotivos"></canvas>
                     </div>
                   </div>
@@ -1503,7 +1677,7 @@ function MetricasTab({ token, user }) {
                     <h4 style={{ margin: '0 0 15px 0', fontSize: '0.85rem', color: 'var(--sidebar-text)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                       <i className="fa-solid fa-chart-line" style={{ color: '#6366f1', marginRight: '8px' }}></i> Evolución de Atenciones
                     </h4>
-                    <div style={{ position: 'relative', height: '160px', flex: 1 }}>
+                    <div style={{ position: 'relative', height: '205px', flex: 1 }}>
                       <canvas ref={canvasAtenEvolucionRef} id="chartAtenEvolucion"></canvas>
                     </div>
                   </div>
@@ -1512,7 +1686,7 @@ function MetricasTab({ token, user }) {
                     <h4 style={{ margin: '0 0 15px 0', fontSize: '0.85rem', color: 'var(--sidebar-text)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                       <i className="fa-solid fa-headset" style={{ marginRight: '8px' }}></i> Tipos de Solicitud
                     </h4>
-                    <div style={{ position: 'relative', height: '160px', flex: 1 }}>
+                    <div style={{ position: 'relative', height: '210px', flex: 1 }}>
                       <canvas ref={canvasAtenSolicitudesRef} id="chartAtenSolicitudes"></canvas>
                     </div>
                   </div>
@@ -1555,11 +1729,11 @@ function MetricasTab({ token, user }) {
                 </GlassStatsCard>
                 <GlassStatsCard delay={0.15}>
                   <div className="metric-kpi-icon" style={{ background: 'rgba(245,158,11,0.1)', color: '#f59e0b' }}>
-                    <i className="fa-solid fa-circle-check"></i>
+                    <i className="fa-solid fa-clipboard-check"></i>
                   </div>
                   <div className="metric-kpi-info">
-                    <h3 style={{ color: 'var(--text-main)' }}>{dataTiempos.kpis?.tasa_efectividad || 0}%</h3>
-                    <p>Cumplimiento Estimado</p>
+                    <h3 style={{ color: 'var(--text-main)' }}>{dataTiempos.kpis?.visitas_finalizadas ?? 0}</h3>
+                    <p>Visitas Finalizadas</p>
                   </div>
                 </GlassStatsCard>
               </div>
@@ -1590,7 +1764,7 @@ function MetricasTab({ token, user }) {
                 <h4 style={{ margin: '0 0 15px 0', fontSize: '0.85rem', color: 'var(--sidebar-text)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                   <i className="fa-solid fa-chart-line" style={{ marginRight: '8px' }}></i> Evolución Temporal de Tiempos (Minutos)
                 </h4>
-                <div style={{ position: 'relative', height: '180px', flex: 1 }}>
+                <div style={{ position: 'relative', height: '215px', flex: 1 }}>
                   <canvas ref={canvasEvolucionTiemposRef} id="chartEvolucionTiempos"></canvas>
                 </div>
               </div>
@@ -1665,7 +1839,7 @@ function MetricasTab({ token, user }) {
                       🚀 Avance de Modernización Tecnológica en Red
                     </h3>
                     <p style={{ margin: '5px 0 0 0', color: 'var(--sidebar-text)', fontSize: '0.85rem' }}>
-                      Meta de estandarización a Wi-Fi 6 Gigabit (TP-Link EX511, XX530v, XX231v y Huawei AX3).
+                      Meta de estandarización a Wi-Fi 6 Gigabit (TP-Link EX511, XX530v, XX231v y Huawei AX3). <span style={{ fontWeight: 700, color: '#059669' }}>· 📸 Estado actual de equipos en red (no depende de fechas)</span>
                     </p>
                   </div>
                   <button
@@ -2083,6 +2257,11 @@ function MetricasTab({ token, user }) {
             </div>
           )}
 
+          {/* 4B. RED MESH (1 EQUIPO VS MESH) SUBTAB */}
+          {subTab === 'red-mesh' && (
+            <RedMeshSubTab token={token} />
+          )}
+
           {/* 5. CALIDAD CALL CENTER (AUDITORÍA ATC) SUBTAB */}
           {subTab === 'calidad-atc' && (
             <div>
@@ -2371,37 +2550,66 @@ function MetricasTab({ token, user }) {
                           Distribución de Contactabilidad
                         </h4>
                       </div>
-                      <div style={{ position: 'relative', height: '210px', width: '100%' }}>
+                      <div style={{ position: 'relative', height: '240px', width: '100%' }}>
                         <canvas ref={canvasAtcContactRef} id="chartAtcContact"></canvas>
                       </div>
 
                       {/* Motivos de Descarte (No Auditar) */}
-                      {Array.isArray(dataCalidadAtc.motivos_no_auditar) && dataCalidadAtc.motivos_no_auditar.length > 0 && (
-                        <div style={{ marginTop: '16px', borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
-                          <span style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--sidebar-text)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                            Top Motivos de Descarte (No Auditar):
-                          </span>
-                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
-                            {dataCalidadAtc.motivos_no_auditar.map((m, idx) => (
-                              <span key={idx} style={{
-                                fontSize: '0.72rem',
-                                fontWeight: 700,
-                                background: 'var(--profile-bg)',
-                                color: 'var(--text-main)',
-                                padding: '3px 8px',
-                                borderRadius: '8px',
-                                border: '1px solid var(--border-color)',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '5px'
-                              }}>
-                                <span>{m.motivo}</span>
-                                <strong style={{ color: '#ef4444' }}>{m.total}</strong>
+                      {Array.isArray(dataCalidadAtc.motivos_no_auditar) && dataCalidadAtc.motivos_no_auditar.length > 0 && (() => {
+                        const todosMotivos = Array.isArray(dataCalidadAtc.motivos_no_auditar_todos) && dataCalidadAtc.motivos_no_auditar_todos.length > 0
+                          ? dataCalidadAtc.motivos_no_auditar_todos
+                          : dataCalidadAtc.motivos_no_auditar;
+                        return (
+                          <div style={{ marginTop: '16px', borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--sidebar-text)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                                Top Motivos de Descarte (No Auditar):
                               </span>
-                            ))}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setBusquedaMotivoDescarte('');
+                                  setShowMotivosDescarteModal(true);
+                                }}
+                                style={{
+                                  background: 'rgba(239, 68, 68, 0.1)',
+                                  color: '#dc2626',
+                                  border: '1px solid rgba(239, 68, 68, 0.3)',
+                                  borderRadius: '8px',
+                                  padding: '4px 10px',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px'
+                                }}
+                              >
+                                <i className="fa-solid fa-list-ul"></i> Ver todas ({todosMotivos.length})
+                              </button>
+                            </div>
+                            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
+                              {dataCalidadAtc.motivos_no_auditar.map((m, idx) => (
+                                <span key={idx} style={{
+                                  fontSize: '0.72rem',
+                                  fontWeight: 700,
+                                  background: 'var(--profile-bg)',
+                                  color: 'var(--text-main)',
+                                  padding: '3px 8px',
+                                  borderRadius: '8px',
+                                  border: '1px solid var(--border-color)',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '5px'
+                                }}>
+                                  <span>{m.motivo}</span>
+                                  <strong style={{ color: '#ef4444' }}>{m.total}</strong>
+                                </span>
+                              ))}
+                            </div>
                           </div>
-                        </div>
-                      )}
+                        );
+                      })()}
                     </div>
                   </div>
 
@@ -2712,17 +2920,17 @@ function MetricasTab({ token, user }) {
                 <i className="fa-solid fa-file-pdf"></i> {loadingPdf ? 'Generando...' : 'Exportar PDF'}
               </button>
             </div>
-            
+
             {/* KPI Rápido de contrato - Ahora interactivos como filtros */}
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-              <div 
+              <div
                 onClick={() => setAuditFiltroTipo('todos')}
                 title="Mostrar todo el historial"
-                style={{ 
-                  background: auditFiltroTipo === 'todos' ? 'rgba(2, 132, 199, 0.16)' : 'var(--profile-bg)', 
-                  border: auditFiltroTipo === 'todos' ? '2px solid #0284c7' : '1px solid var(--border-color)', 
-                  padding: '10px 16px', 
-                  borderRadius: '14px', 
+                style={{
+                  background: auditFiltroTipo === 'todos' ? 'rgba(2, 132, 199, 0.16)' : 'var(--profile-bg)',
+                  border: auditFiltroTipo === 'todos' ? '2px solid #0284c7' : '1px solid var(--border-color)',
+                  padding: '10px 16px',
+                  borderRadius: '14px',
                   textAlign: 'center',
                   cursor: 'pointer',
                   transition: 'all 0.2s ease',
@@ -2738,14 +2946,14 @@ function MetricasTab({ token, user }) {
                 </div>
               </div>
 
-              <div 
+              <div
                 onClick={() => setAuditFiltroTipo('visitas')}
                 title="Filtrar solo Visitas Técnicas"
-                style={{ 
-                  background: auditFiltroTipo === 'visitas' ? 'rgba(16, 185, 129, 0.16)' : 'var(--profile-bg)', 
-                  border: auditFiltroTipo === 'visitas' ? '2px solid #10b981' : '1px solid var(--border-color)', 
-                  padding: '10px 16px', 
-                  borderRadius: '14px', 
+                style={{
+                  background: auditFiltroTipo === 'visitas' ? 'rgba(16, 185, 129, 0.16)' : 'var(--profile-bg)',
+                  border: auditFiltroTipo === 'visitas' ? '2px solid #10b981' : '1px solid var(--border-color)',
+                  padding: '10px 16px',
+                  borderRadius: '14px',
                   textAlign: 'center',
                   cursor: 'pointer',
                   transition: 'all 0.2s ease',
@@ -2761,14 +2969,14 @@ function MetricasTab({ token, user }) {
                 </div>
               </div>
 
-              <div 
+              <div
                 onClick={() => setAuditFiltroTipo('atenciones')}
                 title="Filtrar solo Atenciones Call Center"
-                style={{ 
-                  background: auditFiltroTipo === 'atenciones' ? 'rgba(99, 102, 241, 0.16)' : 'var(--profile-bg)', 
-                  border: auditFiltroTipo === 'atenciones' ? '2px solid #6366f1' : '1px solid var(--border-color)', 
-                  padding: '10px 16px', 
-                  borderRadius: '14px', 
+                style={{
+                  background: auditFiltroTipo === 'atenciones' ? 'rgba(99, 102, 241, 0.16)' : 'var(--profile-bg)',
+                  border: auditFiltroTipo === 'atenciones' ? '2px solid #6366f1' : '1px solid var(--border-color)',
+                  padding: '10px 16px',
+                  borderRadius: '14px',
                   textAlign: 'center',
                   cursor: 'pointer',
                   transition: 'all 0.2s ease',
@@ -2927,7 +3135,7 @@ function MetricasTab({ token, user }) {
               filteredAudit.map((v, idx) => {
                 if (v.tipo_registro === 'atencion') {
                   const dateFormatted = new Date(v.fecha_programada + 'T00:00:00').toLocaleDateString('es-ES', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-                  
+
                   let contactIcon = 'fa-solid fa-comment-dots';
                   let contactColor = '#6366f1';
                   if (v.tecnico_apoyo) {
@@ -2975,7 +3183,7 @@ function MetricasTab({ token, user }) {
                 } else {
                   const dateFormatted = new Date(v.fecha_programada + 'T00:00:00').toLocaleDateString('es-ES', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
                   const colorClass = v.estado === 'FINALIZADA' ? 'finalizada' : v.estado === 'REAGENDADA' ? 'reagendada' : v.estado === 'PENDIENTE' ? 'pendiente' : 'cancelada';
-                  
+
                   let statusBadge = v.estado;
                   if (v.estado === 'FINALIZADA') statusBadge = 'Efectiva';
                   else if (v.estado === 'SOLVENTADA_REMOTA') statusBadge = 'Solventada Remota';
@@ -3004,7 +3212,7 @@ function MetricasTab({ token, user }) {
                               <em>Sin solución registrada (visita pendiente, reprogramada o cancelada).</em>
                             </div>
                           )}
-                          
+
                           {v.calificacion_estrellas && (
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '10px', background: '#fef9c3', padding: '6px 12px', borderRadius: '8px', width: 'fit-content', border: '1px solid #fef08a' }}>
                               <span style={{ color: '#eab308', fontWeight: 'bold', fontSize: '0.9rem', letterSpacing: '2px' }}>
@@ -3032,6 +3240,122 @@ function MetricasTab({ token, user }) {
           </div>
         </div>
       )}
+
+      {/* Modal: Todas las Causas de No Auditar (Descarte ATC) */}
+      {showMotivosDescarteModal && dataCalidadAtc && (() => {
+        const todosMotivos = Array.isArray(dataCalidadAtc.motivos_no_auditar_todos) && dataCalidadAtc.motivos_no_auditar_todos.length > 0
+          ? dataCalidadAtc.motivos_no_auditar_todos
+          : (dataCalidadAtc.motivos_no_auditar || []);
+        const totalDescartes = todosMotivos.reduce((acc, m) => acc + (m.total || 0), 0);
+        const term = busquedaMotivoDescarte.trim().toLowerCase();
+        const filtrados = term
+          ? todosMotivos.filter(m => String(m.motivo || '').toLowerCase().includes(term))
+          : todosMotivos;
+
+        return (
+          <div
+            onClick={() => setShowMotivosDescarteModal(false)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(15, 23, 42, 0.7)',
+              backdropFilter: 'blur(4px)',
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px'
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                background: 'var(--card-bg)',
+                border: '1px solid var(--border-color)',
+                borderRadius: '20px',
+                width: '100%',
+                maxWidth: '640px',
+                maxHeight: '85vh',
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+                boxShadow: '0 20px 50px rgba(0,0,0,0.35)'
+              }}
+            >
+              <div style={{ padding: '18px 22px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+                <div>
+                  <h4 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)' }}>
+                    <i className="fa-solid fa-ban" style={{ color: '#ef4444', marginRight: '8px' }}></i>
+                    Todas las Causas de Descarte (No Auditar)
+                  </h4>
+                  <p style={{ margin: '4px 0 0 0', fontSize: '0.78rem', color: 'var(--sidebar-text)' }}>
+                    {todosMotivos.length} motivos distintos · {totalDescartes.toLocaleString()} atenciones no auditadas en el período
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowMotivosDescarteModal(false)}
+                  style={{ background: 'var(--profile-bg)', border: '1px solid var(--border-color)', color: 'var(--text-main)', width: '32px', height: '32px', borderRadius: '10px', fontWeight: 800, cursor: 'pointer' }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div style={{ padding: '12px 22px', borderBottom: '1px solid var(--border-color)', background: 'var(--profile-bg)' }}>
+                <input
+                  type="text"
+                  value={busquedaMotivoDescarte}
+                  onChange={(e) => setBusquedaMotivoDescarte(e.target.value)}
+                  placeholder="Buscar motivo de descarte..."
+                  style={{
+                    width: '100%',
+                    padding: '9px 12px',
+                    borderRadius: '10px',
+                    border: '1px solid var(--border-color)',
+                    background: 'var(--card-bg)',
+                    color: 'var(--text-main)',
+                    fontSize: '0.84rem',
+                    fontWeight: 600,
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+
+              <div style={{ padding: '16px 22px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                {filtrados.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '30px', color: 'var(--sidebar-text)', fontSize: '0.86rem' }}>
+                    No se encontraron causas que coincidan con "{busquedaMotivoDescarte}".
+                  </div>
+                ) : (
+                  filtrados.map((m, idx) => {
+                    const pct = m.porcentaje !== undefined
+                      ? m.porcentaje
+                      : (totalDescartes > 0 ? Math.round((m.total / totalDescartes) * 1000) / 10 : 0);
+                    return (
+                      <div key={idx} style={{ background: 'var(--profile-bg)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '10px 14px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
+                          <span style={{ fontWeight: 700, fontSize: '0.84rem', color: 'var(--text-main)' }}>
+                            {idx + 1}. {m.motivo}
+                          </span>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                            <strong style={{ color: '#ef4444', fontSize: '0.88rem' }}>{m.total}</strong>
+                            <span style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--sidebar-text)', minWidth: '42px', textAlign: 'right' }}>
+                              ({pct}%)
+                            </span>
+                          </span>
+                        </div>
+                        <div style={{ height: '6px', background: 'rgba(148, 163, 184, 0.2)', borderRadius: '4px', overflow: 'hidden' }}>
+                          <div style={{ width: `${Math.min(100, pct)}%`, height: '100%', background: 'linear-gradient(90deg, #ef4444 0%, #f97316 100%)', borderRadius: '4px' }} />
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

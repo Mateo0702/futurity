@@ -18,10 +18,9 @@ def liberar_puerto(puerto):
         mi_pid = os.getpid()
 
         for line in result.stdout.splitlines():
-            # Buscar líneas que tengan el puerto (ej: :5000) y estado "LISTENING"
-            if f":{puerto}" in line:
-                parts = line.strip().split()
-                if len(parts) >= 5:
+            # Buscar líneas cuyo puerto local exacto sea :puerto y estado "LISTENING"
+            parts = line.strip().split()
+            if len(parts) >= 5 and parts[1].endswith(f":{puerto}") and "LISTENING" in parts:
                     pid_str = parts[-1]
                     if pid_str.isdigit():
                         pid = int(pid_str)

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import html2canvas from 'html2canvas';
 import { motion, AnimatePresence } from 'framer-motion';
 import ReporteArcotelSubTab from './ReporteArcotelSubTab';
+import ReporteSegundaZonaSubTab from './ReporteSegundaZonaSubTab';
 import { GlassStatsCard, AnimatedTabPill } from './ui/MotionPrimitives';
 
 const LISTA_HORARIOS_TURNO = [
@@ -113,7 +114,7 @@ function ReportesTab({ token, user, initialSubTab, initialFecha }) {
   }, [reportSubTab, fecha, tipoServicio, tecnicoFiltro, todasSoluciones]);
 
   const loadReportData = async (overrideAgents = null) => {
-    if (reportSubTab === 'arcotel') {
+    if (reportSubTab === 'arcotel' || reportSubTab === 'segunda-zona') {
       setLoading(false);
       return;
     }
@@ -390,7 +391,7 @@ function ReportesTab({ token, user, initialSubTab, initialFecha }) {
       try {
         chartAgenteInstance.current?.resize();
         chartTipoInstance.current?.resize();
-      } catch (e) {}
+      } catch (e) { }
     }, 80);
   };
 
@@ -668,6 +669,7 @@ function ReportesTab({ token, user, initialSubTab, initialFecha }) {
           ...(userRole !== 'AUDITOR'
             ? [{ id: 'cuadro-mando', label: 'Reporte General', icon: 'fa-gauge-high', activeColor: '#1f497d' }]
             : []),
+          { id: 'segunda-zona', label: 'Segunda Zona WiFi', icon: 'fa-wifi', activeColor: '#7c3aed' },
           { id: 'arcotel', label: 'Reportes ARCOTEL', icon: 'fa-shield-halved', activeColor: '#0284c7' }
         ].map((tabItem) => {
           const isRepActive = reportSubTab === tabItem.id;
@@ -697,6 +699,8 @@ function ReportesTab({ token, user, initialSubTab, initialFecha }) {
 
       {reportSubTab === 'arcotel' ? (
         <ReporteArcotelSubTab token={token} />
+      ) : reportSubTab === 'segunda-zona' ? (
+        <ReporteSegundaZonaSubTab token={token} initialFecha={fecha} />
       ) : (
         <>
           {/* Filtros de Fecha y Acciones */}

@@ -12,6 +12,7 @@ import {
   computeVisitTimes,
   formatMinutesToTime,
   isCoordinarHorario,
+  parseRealTimeToMinutes,
   stripApoyoTag
 } from './timelineLayoutHelper';
 

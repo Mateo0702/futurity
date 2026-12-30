@@ -6,5 +6,4 @@ echo ======================================================
 echo   INICIANDO WORKER DE SINCRONIZACION CON BASE CENTRAL
 echo ======================================================
 .venv\Scripts\python.exe sync_clientes_worker.py
-pause
 

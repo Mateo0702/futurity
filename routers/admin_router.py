@@ -15,12 +15,22 @@ from reportlab.lib.enums import TA_CENTER
 admin_bp = Blueprint('admin', __name__)
 
 from urllib.parse import urlencode
+from utils_permisos import get_authenticated_user_with_permissions, has_permission, has_any_permission
+
+def _check_admin_perm(*perms, msg="No tienes privilegios para esta acción."):
+    user = get_authenticated_user_with_permissions()
+    if not user:
+        return None, (jsonify({"status": "error", "message": "No autorizado"}), 401)
+    if perms and not has_any_permission(user, perms):
+        return None, (jsonify({"status": "error", "message": msg}), 403)
+    return user, None
 
 @admin_bp.route('/admin/control_calidad')
 def dashboard_calidad():
-    if 'user_id' not in session:
+    user = get_authenticated_user_with_permissions()
+    if not user:
         return redirect(url_for('login'))
-    if session.get('user_role') not in ['ADMIN', 'ASESOR']:
+    if not has_permission(user, 'control-calidad'):
         flash('No tienes permiso para acceder al control de calidad.', 'danger')
         return redirect(url_for('dashboard'))
 
@@ -33,20 +43,9 @@ def dashboard_calidad():
 
 @admin_bp.route('/api/admin/control_calidad/datos')
 def api_dashboard_calidad():
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    if not user and 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'role': session.get('user_role'), 'rol': session.get('user_role')}
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
-    
-    user_role = user.get('role') or user.get('rol')
-    if user_role not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
-        return jsonify({"status": "error", "message": "No tienes privilegios para ver datos de control de calidad."}), 403
+    user, err = _check_admin_perm('control-calidad', 'reportes', msg="No tienes privilegios para ver datos de control de calidad.")
+    if err:
+        return err
         
     conexion = get_db_connection()
     if not conexion:
@@ -700,20 +699,9 @@ def get_cliente_audit_records(cursor, contrato, desde=None, hasta=None):
 
 @admin_bp.route('/api/admin/auditoria_cliente', methods=['GET'])
 def auditoria_cliente():
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    if not user and 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'rol': session.get('user_role'), 'role': session.get('user_role')}
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
-    
-    user_role = user.get('role') or user.get('rol')
-    if user_role not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
-        return jsonify({"status": "error", "message": "No tienes privilegios para realizar auditorías de clientes."}), 403
+    user, err = _check_admin_perm('metricas', 'reportes', 'buscar-cliente', 'control-calidad', msg="No tienes privilegios para realizar auditorías de clientes.")
+    if err:
+        return err
 
     contrato = request.args.get('contrato', '').strip()
     desde = request.args.get('desde', '')
@@ -784,20 +772,9 @@ def auditoria_cliente():
 
 @admin_bp.route('/api/admin/tecnicos/ubicaciones', methods=['GET'])
 def api_tecnicos_ubicaciones():
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    if not user and 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'role': session.get('user_role'), 'rol': session.get('user_role')}
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
-    
-    user_role = user.get('role') or user.get('rol')
-    if user_role not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'BODEGA', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
-        return jsonify({"status": "error", "message": "No tienes privilegios para ver la ubicación de los técnicos."}), 403
+    user, err = _check_admin_perm('mapa-tecnicos', 'tracker-pmt', 'visitas', msg="No tienes privilegios para ver la ubicación de los técnicos.")
+    if err:
+        return err
         
     raw_area = request.args.get('area') or session.get('active_area', 'TODOS')
     active_area = raw_area.strip().upper()
@@ -1008,20 +985,10 @@ def api_tecnico_historial_ruta(id_tecnico):
 
 @admin_bp.route('/api/admin/metricas_globales', methods=['GET'])
 def metricas_globales():
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    if not user and 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'rol': session.get('user_role'), 'role': session.get('user_role')}
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
-    
+    user, err = _check_admin_perm('metricas', msg="No tienes privilegios para ver métricas globales.")
+    if err:
+        return err
     user_role = user.get('role') or user.get('rol')
-    if user_role not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
-        return jsonify({"status": "error", "message": "No tienes privilegios para ver métricas globales."}), 403
 
     active_area = request.args.get('area') or session.get('active_area')
     if not active_area:
@@ -1082,6 +1049,35 @@ def metricas_globales():
         tasa_efectividad = round(float(efectivas / total * 100), 1) if total > 0 else 0.0
         tiempo_promedio = round(float(kpis['tiempo_promedio'] or 0), 1)
         
+        # 1b. Cantidad de Segundas Zonas Wi-Fi instaladas en el período (soporte + instalaciones)
+        sz_where = "WHERE fecha_programada >= %s AND fecha_programada <= %s AND UPPER(TRIM(estado)) = 'FINALIZADA'"
+        sz_params = [fecha_inicio, fecha_fin]
+        if tecnico_filtro and tecnico_filtro != 'TODOS':
+            sz_where += " AND (tecnico_principal = %s OR tecnico_apoyo = %s)"
+            sz_params.extend([tecnico_filtro, tecnico_filtro])
+
+        cursor.execute(f"""
+            SELECT COUNT(*) AS segundas_zonas
+            FROM visitas_tecnicas
+            {sz_where}
+              AND (
+                  instalacion_segunda_zona = 1
+                  OR (routers_antes IS NULL AND (
+                      NULLIF(TRIM(COALESCE(numero_serie_router_secundario, '')), '') IS NOT NULL
+                      OR (COALESCE(cantidad_routers, 1) >= 2 AND (
+                          UPPER(COALESCE(problema, '')) LIKE '%INSTALAR ROUTER%'
+                          OR UPPER(COALESCE(problema, '')) LIKE '%INSTALACION DE ADICIONAL%'
+                          OR UPPER(COALESCE(observacion_tecnico, '')) LIKE '%SEGUNDA ZONA%'
+                          OR UPPER(COALESCE(observacion_tecnico, '')) LIKE '%2DA ZONA%'
+                          OR UPPER(COALESCE(observacion_tecnico, '')) LIKE '%ROUTER ADICIONAL%'
+                          OR UPPER(COALESCE(observacion_tecnico, '')) LIKE '%CROSSELLING%'
+                      ))
+                  ))
+              )
+        """, tuple(sz_params))
+        sz_row = cursor.fetchone()
+        segundas_zonas = int((sz_row or {}).get('segundas_zonas') or 0)
+
         # 2. Distribución por Estado
         query_estados = f"""
             SELECT estado, COUNT(*) as cantidad
@@ -1206,6 +1202,7 @@ def metricas_globales():
             'status': 'ok',
             'kpis': {
                 'total_visitas': total,
+                'segundas_zonas': segundas_zonas,
                 'tasa_efectividad': tasa_efectividad,
                 'tiempo_promedio': tiempo_promedio
             },
@@ -1268,20 +1265,9 @@ class NumberedCanvas(canvas.Canvas):
 
 @admin_bp.route('/api/admin/reporte_pdf', methods=['GET'])
 def reporte_pdf():
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    if not user and 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'rol': session.get('user_role'), 'role': session.get('user_role')}
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
-    
-    user_role = user.get('role') or user.get('rol')
-    if user_role not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
-        return jsonify({"status": "error", "message": "No tienes privilegios para descargar reportes."}), 403
+    user, err = _check_admin_perm('metricas', 'reportes', msg="No tienes privilegios para descargar reportes.")
+    if err:
+        return err
 
     contrato = request.args.get('contrato', '').strip()
     desde = request.args.get('desde', '')
@@ -2849,16 +2835,9 @@ def map_problema(prob):
 
 @admin_bp.route('/api/admin/cuadro_mando/preview', methods=['GET'])
 def preview_cuadro_mando():
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    elif 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'role': session.get('user_role'), 'rol': session.get('user_role')}
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    user, err = _check_admin_perm('reportes', msg="No tienes privilegios para ver el cuadro de mando.")
+    if err:
+        return err
         
     fecha = request.args.get('fecha', date.today().isoformat())
     
@@ -3798,22 +3777,9 @@ def download_excel_cuadro_mando():
 
 @admin_bp.route('/api/admin/inventario', methods=['GET'])
 def api_obtener_inventario():
-    token = request.headers.get('Authorization')
-    user = None
-    role = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-        if user:
-            role = user.get('role') or user.get('rol')
-    if not user and 'user_id' in session:
-        user = {'sub': session['user_id'], 'id_usuario': session['user_id']}
-        role = session.get('user_role')
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
-    if role not in ['ADMIN', 'BODEGA', 'ASESOR']:
-        return jsonify({"status": "error", "message": "No tienes privilegios para ver inventario."}), 403
+    user, err = _check_admin_perm('inventario', 'asignacion-busetas', 'inventario.gestionar_bodega', msg="No tienes privilegios para ver inventario.")
+    if err:
+        return err
         
     conexion = get_db_connection()
     if not conexion:
@@ -3920,25 +3886,10 @@ def api_obtener_inventario():
 
 @admin_bp.route('/api/admin/inventario/bodega/ingreso', methods=['POST'])
 def api_bodega_ingreso():
-    token = request.headers.get('Authorization')
-    user = None
-    role = None
-    user_name = 'ADMIN'
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-        if user:
-            role = user.get('role') or user.get('rol')
-            user_name = user.get('nombre') or user.get('username') or user.get('sub') or 'BODEGA'
-    if not user and 'user_id' in session:
-        user = {'sub': session['user_id'], 'id_usuario': session['user_id']}
-        role = session.get('user_role')
-        user_name = session.get('user_name') or 'BODEGA'
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
-    if role not in ['ADMIN', 'BODEGA']:
-        return jsonify({"status": "error", "message": "No tienes privilegios para ingresar insumos a bodega."}), 403
+    user, err = _check_admin_perm('inventario.gestionar_bodega', 'inventario', msg="No tienes privilegios para ingresar insumos a bodega.")
+    if err:
+        return err
+    user_name = user.get('nombre') or user.get('username') or 'BODEGA'
         
     datos = request.get_json() or {}
     
@@ -4029,25 +3980,10 @@ def api_bodega_ingreso():
 
 @admin_bp.route('/api/admin/inventario/tecnico/entrega', methods=['POST'])
 def api_tecnico_entrega():
-    token = request.headers.get('Authorization')
-    user = None
-    role = None
-    user_name = 'ADMIN'
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-        if user:
-            role = user.get('role') or user.get('rol')
-            user_name = user.get('nombre') or user.get('username') or user.get('sub') or 'BODEGA'
-    if not user and 'user_id' in session:
-        user = {'sub': session['user_id'], 'id_usuario': session['user_id']}
-        role = session.get('user_role')
-        user_name = session.get('user_name') or 'BODEGA'
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
-    if role not in ['ADMIN', 'BODEGA']:
-        return jsonify({"status": "error", "message": "No tienes privilegios para entregar insumos a técnicos."}), 403
+    user, err = _check_admin_perm('inventario.gestionar_bodega', 'inventario', msg="No tienes privilegios para entregar insumos a técnicos.")
+    if err:
+        return err
+    user_name = user.get('nombre') or user.get('username') or 'BODEGA'
         
     datos = request.get_json() or {}
     placa_vehiculo = datos.get('placa_vehiculo') or datos.get('tecnico_nombre')
@@ -4377,22 +4313,9 @@ def api_get_detalle_requisicion(id_requisicion):
 
 @admin_bp.route('/api/admin/inventario/tecnico/devolucion', methods=['POST'])
 def api_tecnico_devolucion():
-    token = request.headers.get('Authorization')
-    user = None
-    role = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-        if user:
-            role = user.get('role') or user.get('rol')
-    if not user and 'user_id' in session:
-        user = {'sub': session['user_id'], 'id_usuario': session['user_id']}
-        role = session.get('user_role')
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
-    if role not in ['ADMIN', 'BODEGA']:
-        return jsonify({"status": "error", "message": "No tienes privilegios para registrar devoluciones."}), 403
+    user, err = _check_admin_perm('inventario.gestionar_bodega', 'inventario', msg="No tienes privilegios para registrar devoluciones.")
+    if err:
+        return err
         
     datos = request.get_json() or {}
     placa_vehiculo = datos.get('tecnico_nombre') or datos.get('placa_vehiculo')
@@ -4444,22 +4367,9 @@ def api_tecnico_devolucion():
 
 @admin_bp.route('/api/admin/materiales', methods=['POST'])
 def api_crear_material():
-    token = request.headers.get('Authorization')
-    user = None
-    role = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-        if user:
-            role = user.get('role')
-    elif 'user_id' in session:
-        user = {'sub': session['user_id']}
-        role = session.get('user_role')
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
-    if role not in ['ADMIN', 'BODEGA']:
-        return jsonify({"status": "error", "message": "No tienes privilegios para crear productos."}), 403
+    user, err = _check_admin_perm('inventario.gestionar_bodega', 'inventario', msg="No tienes privilegios para crear productos.")
+    if err:
+        return err
 
     datos = request.get_json() or {}
     codigo = (datos.get('codigo_material') or '').strip().upper()
@@ -4499,22 +4409,9 @@ def api_crear_material():
 
 @admin_bp.route('/api/admin/materiales/<int:id_material>', methods=['PUT'])
 def api_actualizar_material(id_material):
-    token = request.headers.get('Authorization')
-    user = None
-    role = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-        if user:
-            role = user.get('role')
-    elif 'user_id' in session:
-        user = {'sub': session['user_id']}
-        role = session.get('user_role')
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
-    if role not in ['ADMIN', 'BODEGA']:
-        return jsonify({"status": "error", "message": "No tienes privilegios para editar productos."}), 403
+    user, err = _check_admin_perm('inventario.gestionar_bodega', 'inventario', msg="No tienes privilegios para editar productos.")
+    if err:
+        return err
 
     datos = request.get_json() or {}
     codigo = (datos.get('codigo_material') or '').strip().upper()
@@ -4550,22 +4447,9 @@ def api_actualizar_material(id_material):
 
 @admin_bp.route('/api/admin/materiales/<int:id_material>', methods=['DELETE'])
 def api_eliminar_material(id_material):
-    token = request.headers.get('Authorization')
-    user = None
-    role = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-        if user:
-            role = user.get('role')
-    elif 'user_id' in session:
-        user = {'sub': session['user_id']}
-        role = session.get('user_role')
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
-    if role not in ['ADMIN', 'BODEGA']:
-        return jsonify({"status": "error", "message": "No tienes privilegios para desactivar productos."}), 403
+    user, err = _check_admin_perm('inventario.gestionar_bodega', 'inventario', msg="No tienes privilegios para desactivar productos.")
+    if err:
+        return err
 
     conexion = get_db_connection()
     if not conexion:
@@ -4588,17 +4472,9 @@ def api_eliminar_material(id_material):
 
 @admin_bp.route('/api/admin/tecnicos/mas_cercano', methods=['GET'])
 def obtener_tecnico_mas_cercano():
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    if not user and 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'role': session.get('user_role'), 'rol': session.get('user_role')}
-
-    user_role = user.get('role') or user.get('rol') if user else None
-    if not user or user_role not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'BODEGA', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    user, err = _check_admin_perm('visitas', 'registro', msg="No autorizado")
+    if err:
+        return err
         
     lat_str = request.args.get('lat')
     lon_str = request.args.get('lon')
@@ -4673,20 +4549,10 @@ def obtener_tecnico_mas_cercano():
 
 @admin_bp.route('/api/admin/metricas_tiempos', methods=['GET'])
 def metricas_tiempos():
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    if not user and 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'rol': session.get('user_role'), 'role': session.get('user_role')}
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
-    
+    user, err = _check_admin_perm('metricas', msg="No tienes privilegios para ver métricas de tiempos.")
+    if err:
+        return err
     user_role = user.get('role') or user.get('rol')
-    if user_role not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
-        return jsonify({"status": "error", "message": "No tienes privilegios para ver métricas de tiempos."}), 403
 
     active_area = request.args.get('area') or session.get('active_area')
     if not active_area:
@@ -4734,6 +4600,7 @@ def metricas_tiempos():
                               AND solucion_tecnico NOT LIKE '%NO SE PUEDE REALIZAR VISITA%'
                               AND solucion_tecnico NOT LIKE '%NOC%'
                           )) THEN 1 ELSE 0 END) as total_finalizadas,
+                SUM(CASE WHEN UPPER(TRIM(estado)) IN ('FINALIZADA', 'SOLVENTADA_REMOTA') THEN 1 ELSE 0 END) as visitas_finalizadas,
                 AVG(CASE WHEN estado = 'FINALIZADA' AND hora_en_ruta IS NOT NULL AND hora_inicio_visita IS NOT NULL 
                          THEN TIMESTAMPDIFF(MINUTE, hora_en_ruta, hora_inicio_visita) ELSE NULL END) as avg_traslado,
                 AVG(CASE WHEN estado = 'FINALIZADA' AND hora_inicio_visita IS NOT NULL AND hora_fin_visita IS NOT NULL 
@@ -4753,6 +4620,7 @@ def metricas_tiempos():
         kpis = {
             'total_asignadas': total_asignadas,
             'total_finalizadas': total_finalizadas,
+            'visitas_finalizadas': int(kpis_row.get('visitas_finalizadas') or 0),
             'tasa_efectividad': tasa_efectividad,
             'avg_traslado': round(float(kpis_row['avg_traslado'] or 0), 1),
             'avg_resolucion': round(float(kpis_row['avg_resolucion'] or 0), 1),
@@ -4971,17 +4839,9 @@ def obtener_recordatorios():
 
 @admin_bp.route('/api/admin/recordatorios', methods=['POST'])
 def crear_recordatorio():
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    if not user and 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'rol': session.get('user_role'), 'nombre': session.get('user_name')}
-
-    user_role = user.get('role') or user.get('rol') if user else None
-    if not user or user_role not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    user, err = _check_admin_perm('usuarios.recordatorios', 'usuarios', msg="No tienes permiso para crear recordatorios.")
+    if err:
+        return err
         
     datos = request.get_json() or {}
     titulo = datos.get('titulo', '').strip()
@@ -5037,17 +4897,9 @@ def crear_recordatorio():
 @admin_bp.route('/api/admin/recordatorios/<int:id_recordatorio>', methods=['DELETE'])
 @admin_bp.route('/api/admin/recordatorios/<int:id_recordatorio>/atender', methods=['POST'])
 def eliminar_recordatorio(id_recordatorio):
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    if not user and 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'rol': session.get('user_role')}
-
-    user_role = user.get('role') or user.get('rol') if user else None
-    if not user or user_role not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    user, err = _check_admin_perm('usuarios.recordatorios', 'usuarios', msg="No tienes permiso para gestionar recordatorios.")
+    if err:
+        return err
         
     conexion = get_db_connection()
     if not conexion:
@@ -5155,20 +5007,9 @@ def verificar_conflictos_agenda():
 
 @admin_bp.route('/api/admin/visitas/<int:id_visita>/editar', methods=['POST'])
 def editar_visita(id_visita):
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    if not user and 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'rol': session.get('user_role')}
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado"}), 401
-    
-    user_role = user.get('role') or user.get('rol')
-    if user_role not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
-        return jsonify({"status": "error", "message": "No tienes permiso para editar visitas."}), 403
+    user, err = _check_admin_perm('visitas.gestionar', msg="No tienes permiso para editar visitas.")
+    if err:
+        return err
 
     # Validar que la visita no esté cerrada o en progreso antes de editar
     conexion_check = get_db_connection()
@@ -5221,8 +5062,10 @@ def editar_visita(id_visita):
     if pas: info_parts.append(f"PAS: {pas}")
     informacion_tecnico = "\n".join(info_parts) if info_parts else None
 
-    # Normalizar horario texto a minutos para el optimizador
-    from utils import normalizar_horario_texto
+    # Normalizar horario texto a minutos para el optimizador y sincronizar dirección con coordenadas
+    from utils import normalizar_horario_texto, sincronizar_direccion_con_coordenadas
+    if lat and lon:
+        direccion = sincronizar_direccion_con_coordenadas(direccion, lat, lon)
     ventana_inicio, ventana_fin = normalizar_horario_texto(preferencia)
 
     conexion = get_db_connection()
@@ -5290,6 +5133,9 @@ def api_rastreo_sn(sn):
     Rastreador global de número de serie (ONU / Router)
     Busca en directorio de clientes (activos), visitas técnicas y equipos retirados.
     """
+    _, err = _check_admin_perm('inventario.rastrear_sn', 'inventario', msg="No tienes permiso para rastrear series.")
+    if err:
+        return err
     sn_clean = sn.strip()
     if not sn_clean:
         return jsonify({"status": "error", "message": "Número de serie no especificado"}), 400
@@ -6967,20 +6813,9 @@ def api_admin_visitas_materiales_reporte():
 @admin_bp.route('/api/admin/calidad_visitas/lista', methods=['GET'])
 def api_admin_calidad_visitas_lista():
     """Retorna la lista de visitas finalizadas con su estado de auditoría de calidad."""
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    if not user and 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'role': session.get('user_role'), 'rol': session.get('user_role'), 'nombre': session.get('user_name')}
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado."}), 401
-
-    user_role = user.get('role') or user.get('rol')
-    if user_role not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
-        return jsonify({"status": "error", "message": "No tienes privilegios para ver datos de control de calidad."}), 403
+    user, err = _check_admin_perm('control-calidad', 'reportes', msg="No tienes privilegios para ver datos de control de calidad.")
+    if err:
+        return err
 
     fecha_inicio = request.args.get('fecha_inicio', '').strip()
     fecha_fin = request.args.get('fecha_fin', '').strip()
@@ -7166,20 +7001,9 @@ def api_admin_calidad_visitas_lista():
 @admin_bp.route('/api/admin/calidad_visitas/guardar', methods=['POST'])
 def api_admin_calidad_visitas_guardar():
     """Guarda o actualiza la auditoría de calidad de una visita técnica."""
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    if not user and 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'role': session.get('user_role'), 'rol': session.get('user_role'), 'nombre': session.get('user_name')}
-
-    if not user:
-        return jsonify({"status": "error", "message": "No autorizado."}), 401
-
-    user_role = user.get('role') or user.get('rol')
-    if user_role not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
-        return jsonify({"status": "error", "message": "No tienes privilegios para registrar control de calidad."}), 403
+    user, err = _check_admin_perm('control-calidad', 'reportes', msg="No tienes privilegios para registrar control de calidad.")
+    if err:
+        return err
 
     user_name = user.get('nombre') or user.get('usuario') or 'Auditor Calidad'
 
@@ -7568,6 +7392,9 @@ def es_contrato_excluido_renove(c):
 
 @admin_bp.route('/api/admin/metricas_equipos_modernizacion', methods=['GET'])
 def api_metricas_equipos_modernizacion():
+    _, err = _check_admin_perm('metricas.modernizacion_y_mesh', 'metricas', msg="Sin permiso para métricas de modernización.")
+    if err:
+        return err
     from utils import MAPEO_NODOS
     from collections import Counter
 
@@ -7824,6 +7651,613 @@ def api_exportar_equipos_obsoletos():
     finally:
         cur.close()
         conn.close()
+
+
+# ==============================================================================
+# MÉTRICAS DE RED MESH Y REPORTE DIARIO DE SEGUNDA ZONA WIFI
+# ==============================================================================
+
+def _consultar_activos_mesh(cur, empresa_filtro='TODAS'):
+    """Agrupa clientes activos en 1 equipo vs Red Mesh (2+) y detecta clientes sin registro de equipo."""
+    from collections import Counter
+    from utils_equipos import (
+        resolver_equipo_principal,
+        abreviar_modelo_router,
+        es_placeholder_equipo,
+        construir_combinacion_mesh
+    )
+
+    emp = str(empresa_filtro or 'TODAS').strip().upper()
+    query = """
+        SELECT contrato, empresa, estado, nombre_cliente, cedula, telefono1, ip_nodo, zona,
+               numero_serie, modelo_ont, router_principal, router_secundario, tipo_mesh, cantidad_routers, producto
+        FROM directorio_clientes
+        WHERE UPPER(TRIM(COALESCE(estado, ''))) = 'ACTIVO'
+          AND UPPER(TRIM(COALESCE(router_principal, ''))) != 'CABLE'
+          AND UPPER(TRIM(COALESCE(modelo_ont, ''))) != 'CABLE'
+          AND UPPER(TRIM(COALESCE(producto, ''))) NOT LIKE '%SOLO CABLE%'
+    """
+    params = []
+    if emp in ('SERVICABLE', 'FIBRACOM'):
+        query += " AND UPPER(TRIM(COALESCE(empresa, ''))) = %s"
+        params.append(emp)
+
+    cur.execute(query, tuple(params))
+    clientes = cur.fetchall()
+
+    single_counter = Counter()
+    mesh_counter = Counter()
+    tipos_mesh_counter = Counter()
+    sin_registro_list = []
+
+    con_un_equipo = 0
+    con_mesh = 0
+    total_activos = 0
+
+    for c in clientes:
+        if es_contrato_excluido_renove(c):
+            continue
+
+        total_activos += 1
+        rs_raw = (c.get('router_secundario') or '').strip()
+        has_sec = not es_placeholder_equipo(rs_raw)
+        try:
+            cr = int(c.get('cantidad_routers') or 1)
+        except Exception:
+            cr = 1
+
+        eff_count = max(cr, 2 if has_sec else 1)
+        principal_canon = resolver_equipo_principal(c.get('router_principal'), c.get('modelo_ont'))
+
+        if eff_count >= 2 or has_sec:
+            con_mesh += 1
+            combo = construir_combinacion_mesh(
+                c.get('router_principal'),
+                c.get('modelo_ont'),
+                c.get('router_secundario'),
+                eff_count,
+                c.get('tipo_mesh')
+            )
+            mesh_counter[combo] += 1
+            tm = str(c.get('tipo_mesh') or '').strip().upper()
+            if not tm or tm in ('NO', 'N/A', '-'):
+                tm_label = 'NO ESPECIFICADO'
+            elif 'CABLE' in tm or tm == 'E':
+                tm_label = 'CABLEADO'
+            elif 'INALAM' in tm or 'MESH' in tm or tm == 'W':
+                tm_label = 'INALÁMBRICO (MESH)'
+            elif 'AP' in tm or 'DISTINTA' in tm:
+                tm_label = 'REDES DISTINTAS (AP)'
+            else:
+                tm_label = tm
+            tipos_mesh_counter[tm_label] += 1
+        elif principal_canon == 'SIN REGISTRO':
+            sin_registro_list.append(c)
+        else:
+            con_un_equipo += 1
+            label_corto = abreviar_modelo_router(principal_canon)
+            single_counter[label_corto] += 1
+
+    total_con_equipo = con_un_equipo + con_mesh
+    sin_registro_cnt = len(sin_registro_list)
+
+    seccion_un_equipo = [
+        {
+            'modelo': m,
+            'cantidad': cnt,
+            'porcentaje_grupo': round((cnt / con_un_equipo * 100), 1) if con_un_equipo > 0 else 0.0,
+            'porcentaje_total': round((cnt / total_con_equipo * 100), 1) if total_con_equipo > 0 else 0.0
+        }
+        for m, cnt in single_counter.most_common()
+    ]
+
+    seccion_mesh = [
+        {
+            'combinacion': comb,
+            'cantidad': cnt,
+            'porcentaje_mesh': round((cnt / con_mesh * 100), 1) if con_mesh > 0 else 0.0,
+            'porcentaje_total': round((cnt / total_con_equipo * 100), 1) if total_con_equipo > 0 else 0.0
+        }
+        for comb, cnt in mesh_counter.most_common()
+    ]
+
+    tipos_mesh_list = [
+        {
+            'tipo': t,
+            'cantidad': cnt,
+            'porcentaje': round((cnt / con_mesh * 100), 1) if con_mesh > 0 else 0.0
+        }
+        for t, cnt in tipos_mesh_counter.most_common()
+    ]
+
+    return {
+        'resumen': {
+            'total_activos': total_activos,
+            'total_con_equipo': total_con_equipo,
+            'con_un_equipo': con_un_equipo,
+            'pct_un_equipo': round((con_un_equipo / total_con_equipo * 100), 1) if total_con_equipo > 0 else 0.0,
+            'pct_un_equipo_total': round((con_un_equipo / total_activos * 100), 1) if total_activos > 0 else 0.0,
+            'con_mesh': con_mesh,
+            'pct_mesh': round((con_mesh / total_con_equipo * 100), 1) if total_con_equipo > 0 else 0.0,
+            'pct_mesh_total': round((con_mesh / total_activos * 100), 1) if total_activos > 0 else 0.0,
+            'sin_registro': sin_registro_cnt,
+            'pct_sin_registro': round((sin_registro_cnt / total_activos * 100), 1) if total_activos > 0 else 0.0
+        },
+        'seccion_un_equipo': seccion_un_equipo,
+        'seccion_mesh': seccion_mesh,
+        'tipos_mesh': tipos_mesh_list,
+        'sin_registro_clientes': sin_registro_list
+    }
+
+
+@admin_bp.route('/api/admin/metricas_equipos_mesh', methods=['GET'])
+def api_metricas_equipos_mesh():
+    _, err = _check_admin_perm('metricas.modernizacion_y_mesh', 'metricas', msg="Sin permiso para métricas Red Mesh.")
+    if err:
+        return err
+    empresa = request.args.get('empresa', 'TODAS')
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cur = conn.cursor(dictionary=True)
+    try:
+        data = _consultar_activos_mesh(cur, empresa)
+        data.pop('sin_registro_clientes', None)
+        return jsonify({"status": "ok", **data})
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cur.close()
+        conn.close()
+
+
+@admin_bp.route('/api/admin/exportar_clientes_sin_equipo', methods=['GET'])
+def api_exportar_clientes_sin_equipo():
+    _, err = _check_admin_perm('metricas.modernizacion_y_mesh', 'metricas', msg="Sin permiso para exportar listado.")
+    if err:
+        return err
+    from utils import MAPEO_NODOS
+    empresa = request.args.get('empresa', 'TODAS')
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cur = conn.cursor(dictionary=True)
+    try:
+        data = _consultar_activos_mesh(cur, empresa)
+        faltantes = data.get('sin_registro_clientes') or []
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Sin Registro Equipo"
+        headers = ["Contrato", "Empresa", "Cliente", "Teléfono", "Zona", "Nodo / Sector", "IP Nodo", "Producto / Plan"]
+        ws.append(headers)
+        fill_h = PatternFill(start_color="B45309", end_color="B45309", fill_type="solid")
+        font_h = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+        for idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=1, column=idx)
+            cell.fill = fill_h
+            cell.font = font_h
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+        ws.row_dimensions[1].height = 24
+
+        for c in faltantes:
+            ip = (c.get('ip_nodo') or '').strip()
+            ws.append([
+                c.get('contrato') or '',
+                c.get('empresa') or '',
+                c.get('nombre_cliente') or '',
+                c.get('telefono1') or '',
+                c.get('zona') or '',
+                MAPEO_NODOS.get(ip, ip or 'Sin nodo'),
+                ip,
+                c.get('producto') or ''
+            ])
+
+        widths = [14, 14, 34, 16, 22, 24, 16, 48]
+        for idx, w in enumerate(widths, 1):
+            ws.column_dimensions[get_column_letter(idx)].width = w
+        ws.freeze_panes = "A2"
+
+        out = BytesIO()
+        wb.save(out)
+        out.seek(0)
+        return send_file(
+            out,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name=f"Clientes_Activos_Sin_Equipo_{datetime.now().strftime('%Y%m%d')}.xlsx"
+        )
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cur.close()
+        conn.close()
+
+
+def _format_tecnico_nombre_corto(nombre):
+    s = str(nombre or '').strip()
+    if not s or s.upper() in ('NO TECNICO', 'SIN ASIGNAR', 'NONE'):
+        return ''
+    parts = [p for p in s.split() if p]
+    if len(parts) >= 2:
+        return f"{parts[0].title()} {parts[1][0].upper()}"
+    return s.title()
+
+
+def _format_fecha_dmy(val):
+    if not val:
+        return ""
+    if isinstance(val, (datetime, date)):
+        return f"{val.day}/{val.month}/{val.year}"
+    s = str(val).strip()
+    for fmt in ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S", "%d/%m/%Y"):
+        try:
+            dt = datetime.strptime(s[:10], fmt[:8] if fmt == "%Y-%m-%d" else fmt)
+            return f"{dt.day}/{dt.month}/{dt.year}"
+        except Exception:
+            pass
+    return s
+
+
+def _obtener_valor_sin_iva_erp(cedula, contrato, total_mensual, producto, erp_cache):
+    import json
+    import urllib.request
+
+    ced = str(cedula or '').strip()
+    c_up = str(contrato or '').strip().upper()
+    c_plain = c_up[:-1] if c_up.endswith('F') else c_up
+    c_no0 = c_plain.lstrip('0') or '0'
+
+    if ced:
+        if ced not in erp_cache:
+            try:
+                url = f"http://192.168.232.5:85/api/contratosclientes?codigo={ced}"
+                req = urllib.request.Request(url, headers={'User-Agent': 'Futurity-Atlas/1.0'})
+                with urllib.request.urlopen(req, timeout=3) as resp:
+                    erp_cache[ced] = json.loads(resp.read().decode('utf-8')).get('infocontratos') or []
+            except Exception:
+                erp_cache[ced] = []
+
+        for ic in erp_cache[ced]:
+            num = str(ic.get('numerocontrato') or '').strip().upper()
+            num_no0 = (num[:-1] if num.endswith('F') else num).lstrip('0') or '0'
+            if num in (c_up, c_plain) or num_no0 == c_no0:
+                detalles = ic.get('detalles') or []
+                activos = [d for d in detalles if isinstance(d, dict) and d.get('estado', True) is not False]
+                if not activos and detalles:
+                    activos = [d for d in detalles if isinstance(d, dict)]
+                total_sin_imp = 0.0
+                found = False
+                for d in activos:
+                    if d.get('valorsinimpuesto') is not None:
+                        try:
+                            total_sin_imp += float(d['valorsinimpuesto']) * float(d.get('cantidad') or 1.0)
+                            found = True
+                        except Exception:
+                            pass
+                if found:
+                    return round(total_sin_imp, 2)
+
+    try:
+        tot = float(total_mensual or 0)
+    except Exception:
+        tot = 0.0
+    if tot <= 0:
+        return 0.0
+    prod_up = str(producto or '').upper()
+    if ('TV' in prod_up or 'CANALES' in prod_up) and 'GPON' not in prod_up and 'INTERNET' not in prod_up and 'MEGA' not in prod_up:
+        return round(tot / 1.3225, 2)
+    return round(tot / 1.15, 2)
+
+
+def _obtener_registros_segunda_zona(cur, fecha_str):
+    from utils_equipos import (
+        normalizar_modelo_router,
+        abreviar_modelo_router,
+        es_placeholder_equipo,
+        inferir_categoria_segunda_zona
+    )
+
+    cur.execute("""
+        SELECT id_visita, fecha_programada, contrato, cliente, tecnico_principal, tecnico_apoyo,
+               es_instalacion, problema, solucion_tecnico, observacion_tecnico,
+               modelo_router, router_secundario, numero_serie_router_secundario,
+               tipo_mesh, cantidad_routers, routers_antes, routers_despues,
+               instalacion_segunda_zona, categoria_router_secundario
+        FROM visitas_tecnicas
+        WHERE DATE(fecha_programada) = %s
+          AND UPPER(TRIM(estado)) = 'FINALIZADA'
+        ORDER BY id_visita ASC
+    """, (fecha_str,))
+    visitas = cur.fetchall()
+
+    erp_cache = {}
+    resultados = []
+
+    for v in visitas:
+        token_flag = v.get('instalacion_segunda_zona')
+        r_antes = v.get('routers_antes')
+        sn_sec = str(v.get('numero_serie_router_secundario') or '').strip()
+        obs_up = str(v.get('observacion_tecnico') or '').upper()
+        prob_up = str(v.get('problema') or '').upper()
+        try:
+            cant_r = int(v.get('cantidad_routers') or 1)
+        except Exception:
+            cant_r = 1
+
+        # Token explícito = 1 entra siempre; = 0 con r_antes ya registrado queda excluido
+        incluir = False
+        token_motivo = ''
+        if token_flag == 1:
+            incluir = True
+            if r_antes is not None and v.get('routers_despues') and v['routers_despues'] > r_antes:
+                token_motivo = f"Token {r_antes} → {v['routers_despues']} routers"
+            elif sn_sec:
+                token_motivo = "Serie 2da zona"
+            else:
+                token_motivo = "Token / Manual"
+        elif r_antes is None:
+            # Visita histórica previa a la columna token: filtro inteligente
+            has_keyword = (
+                'INSTALAR ROUTER' in prob_up
+                or 'INSTALACION DE ADICIONAL' in prob_up
+                or any(k in obs_up for k in ('SEGUNDA ZONA', '2DA ZONA', 'ROUTER ADICIONAL', 'CROSSELLING'))
+            )
+            if sn_sec:
+                incluir = True
+                token_motivo = "Serie 2da zona"
+            elif cant_r >= 2 and has_keyword:
+                incluir = True
+                token_motivo = "Detección historial"
+
+        if not incluir:
+            continue
+
+        c_val = str(v.get('contrato') or '').strip().upper()
+        c_clean = c_val.lstrip('0') or c_val
+        cur.execute("""
+            SELECT contrato, cedula, fecha_instalacion, total_mensual, producto,
+                   router_principal, router_secundario
+            FROM directorio_clientes
+            WHERE UPPER(contrato) = %s OR UPPER(contrato) = %s
+            LIMIT 1
+        """, (c_val, c_clean))
+        d_cli = cur.fetchone() or {}
+
+        # Fecha de instalación original del cliente
+        fecha_inst_raw = d_cli.get('fecha_instalacion')
+        if not fecha_inst_raw:
+            cur.execute("""
+                SELECT fecha_programada FROM visitas_tecnicas
+                WHERE UPPER(contrato) = %s AND es_instalacion = 1
+                  AND UPPER(TRIM(estado)) = 'FINALIZADA'
+                  AND id_visita < %s
+                ORDER BY fecha_programada ASC
+                LIMIT 1
+            """, (c_val, v['id_visita']))
+            prev_inst = cur.fetchone()
+            if prev_inst:
+                fecha_inst_raw = prev_inst.get('fecha_programada')
+        fecha_inst_str = _format_fecha_dmy(fecha_inst_raw) or _format_fecha_dmy(v.get('fecha_programada'))
+
+        # Agrupación: INSTALACIÓN solo si es instalación nueva del día; resto es REVISIÓN
+        es_inst_nueva = (
+            v.get('es_instalacion') == 1
+            and 'INSTALACI' in prob_up
+            and (not d_cli.get('fecha_instalacion') or str(d_cli.get('fecha_instalacion'))[:10] == str(fecha_str)[:10])
+        )
+        grupo = 'INSTALACIÓN' if es_inst_nueva else 'REVISIÓN'
+
+        # Modelo colocado (SOLUCIÓN)
+        raw_sec_model = v.get('router_secundario')
+        if es_placeholder_equipo(raw_sec_model):
+            raw_sec_model = d_cli.get('router_secundario')
+        if es_placeholder_equipo(raw_sec_model):
+            raw_sec_model = v.get('modelo_router') or d_cli.get('router_principal')
+        solucion_modelo = abreviar_modelo_router(normalizar_modelo_router(raw_sec_model) or raw_sec_model or 'Sin modelo')
+
+        # Categoría: guardada > inferida > Por definir
+        cat_raw = (v.get('categoria_router_secundario') or '').strip().upper()
+        if not cat_raw:
+            cat_raw = inferir_categoria_segunda_zona(v.get('observacion_tecnico'), d_cli.get('producto')) or ''
+        cat_map = {'VENTA': 'Venta', 'COMODATO': 'Comodato', 'ALQUILER': 'Alquiler'}
+        categoria_label = cat_map.get(cat_raw, cat_raw.title() if cat_raw else 'Por definir')
+
+        # Técnico(s)
+        tp = str(v.get('tecnico_principal') or '').strip()
+        ta = str(v.get('tecnico_apoyo') or '').strip()
+        has_apoyo = bool(ta) and ta.upper() not in ('NO TECNICO', 'SIN ASIGNAR', 'NONE') and ta.upper() != tp.upper()
+        if has_apoyo:
+            tecnico_str = f"{_format_tecnico_nombre_corto(tp)} / {_format_tecnico_nombre_corto(ta)}"
+        else:
+            tecnico_str = tp.title() if tp else ''
+
+        valor_sin_iva = _obtener_valor_sin_iva_erp(
+            d_cli.get('cedula'),
+            v.get('contrato'),
+            d_cli.get('total_mensual'),
+            d_cli.get('producto'),
+            erp_cache
+        )
+
+        resultados.append({
+            'id_visita': v['id_visita'],
+            'grupo': grupo,
+            'contrato': str(v.get('contrato') or '').strip(),
+            'cliente': str(v.get('cliente') or '').strip(),
+            'fecha_instalacion': fecha_inst_str,
+            'valor_sin_iva': valor_sin_iva,
+            'solucion': solucion_modelo,
+            'categoria': categoria_label,
+            'tecnico': tecnico_str,
+            'numero_serie_secundario': sn_sec,
+            'observacion_tecnico': v.get('observacion_tecnico') or '',
+            'token_motivo': token_motivo
+        })
+
+    # Ordenar agrupado: REVISIÓN primero, luego INSTALACIÓN
+    resultados.sort(key=lambda x: (0 if x['grupo'] == 'REVISIÓN' else 1, x['id_visita']))
+    return resultados
+
+
+@admin_bp.route('/api/admin/reporte_segunda_zona/preview', methods=['GET'])
+def api_preview_reporte_segunda_zona():
+    fecha_str = request.args.get('fecha') or datetime.now().strftime('%Y-%m-%d')
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cur = conn.cursor(dictionary=True)
+    try:
+        rows = _obtener_registros_segunda_zona(cur, fecha_str)
+        # También listar visitas finalizadas del día por si desean agregar una manualmente
+        cur.execute("""
+            SELECT id_visita, contrato, cliente, problema, tecnico_principal
+            FROM visitas_tecnicas
+            WHERE DATE(fecha_programada) = %s AND UPPER(TRIM(estado)) = 'FINALIZADA'
+            ORDER BY id_visita DESC
+        """, (fecha_str,))
+        visitas_dia = cur.fetchall()
+        return jsonify({"status": "ok", "fecha": fecha_str, "rows": rows, "visitas_dia": visitas_dia})
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cur.close()
+        conn.close()
+
+
+@admin_bp.route('/api/admin/reporte_segunda_zona/actualizar', methods=['POST'])
+def api_actualizar_reporte_segunda_zona():
+    data = request.get_json() or {}
+    id_visita = data.get('id_visita')
+    if not id_visita:
+        return jsonify({"status": "error", "message": "Falta id_visita"}), 400
+
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cur = conn.cursor()
+    try:
+        updates = []
+        params = []
+        if 'categoria' in data:
+            cat = str(data.get('categoria') or '').strip().upper()
+            cat_val = cat if cat in ('VENTA', 'COMODATO', 'ALQUILER') else None
+            updates.append("categoria_router_secundario = %s")
+            params.append(cat_val)
+        if 'router_secundario' in data and str(data.get('router_secundario') or '').strip():
+            updates.append("router_secundario = %s")
+            params.append(str(data['router_secundario']).strip())
+        if 'incluir' in data:
+            inc = 1 if data['incluir'] else 0
+            updates.append("instalacion_segunda_zona = %s")
+            params.append(inc)
+            updates.append("routers_antes = COALESCE(routers_antes, %s)")
+            params.append(1 if inc else 2)
+
+        if not updates:
+            return jsonify({"status": "error", "message": "Nada que actualizar"}), 400
+
+        params.append(int(id_visita))
+        cur.execute(f"UPDATE visitas_tecnicas SET {', '.join(updates)} WHERE id_visita = %s", tuple(params))
+        conn.commit()
+        return jsonify({"status": "ok"})
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cur.close()
+        conn.close()
+
+
+@admin_bp.route('/api/admin/reporte_segunda_zona/excel', methods=['GET'])
+def api_excel_reporte_segunda_zona():
+    fecha_str = request.args.get('fecha') or datetime.now().strftime('%Y-%m-%d')
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({"status": "error", "message": "Error de conexión a BD"}), 500
+    cur = conn.cursor(dictionary=True)
+    try:
+        rows = _obtener_registros_segunda_zona(cur, fecha_str)
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Segunda Zona WiFi"
+
+        headers = ["", "Contrato", "Cliente", "Fecha Instalación", "Valor mensual (SIN IVA)", "SOLUCIÓN", "Categoría", "Técnico"]
+        ws.append(headers)
+        ws.row_dimensions[1].height = 30
+
+        fill_hdr = PatternFill(start_color="000000", end_color="000000", fill_type="solid")
+        font_hdr = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+        fill_row = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
+        fill_grp = PatternFill(start_color="E9EDF4", end_color="E9EDF4", fill_type="solid")
+        thin = Side(border_style="thin", color="8EA9DB")
+        border_all = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+        for col_idx in range(2, len(headers) + 1):
+            c = ws.cell(row=1, column=col_idx)
+            c.fill = fill_hdr
+            c.font = font_hdr
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            c.border = border_all
+
+        curr_row = 2
+        for grupo_nombre in ("REVISIÓN", "INSTALACIÓN"):
+            grupo_rows = [r for r in rows if r['grupo'] == grupo_nombre]
+            if not grupo_rows:
+                continue
+            start_r = curr_row
+            for r in grupo_rows:
+                ws.append([
+                    "",
+                    r['contrato'],
+                    r['cliente'],
+                    r['fecha_instalacion'],
+                    r['valor_sin_iva'],
+                    r['solucion'],
+                    r['categoria'],
+                    r['tecnico']
+                ])
+                ws.row_dimensions[curr_row].height = 34
+                for col_idx in range(2, 9):
+                    c = ws.cell(row=curr_row, column=col_idx)
+                    c.fill = fill_row
+                    c.border = border_all
+                    c.font = Font(name="Calibri", size=11, color="111827")
+                    c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                    if col_idx == 5:
+                        c.number_format = "$#,##0.00"
+                curr_row += 1
+            end_r = curr_row - 1
+            if end_r >= start_r:
+                if end_r > start_r:
+                    ws.merge_cells(start_row=start_r, start_column=1, end_row=end_r, end_column=1)
+                c_grp = ws.cell(row=start_r, column=1, value=grupo_nombre)
+                c_grp.fill = fill_grp
+                c_grp.font = Font(name="Calibri", size=11, bold=True, color="111827")
+                c_grp.alignment = Alignment(horizontal="center", vertical="center", text_rotation=90)
+                for rr in range(start_r, end_r + 1):
+                    ws.cell(row=rr, column=1).border = border_all
+                    ws.cell(row=rr, column=1).fill = fill_grp
+
+        widths = [7, 13, 30, 18, 20, 15, 15, 24]
+        for idx, w in enumerate(widths, 1):
+            ws.column_dimensions[get_column_letter(idx)].width = w
+
+        out = BytesIO()
+        wb.save(out)
+        out.seek(0)
+        return send_file(
+            out,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name=f"Reporte_Segunda_Zona_WiFi_{fecha_str}.xlsx"
+        )
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cur.close()
+        conn.close()
+
 
 
 

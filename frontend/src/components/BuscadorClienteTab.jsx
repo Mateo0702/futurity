@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import ConsultaBaseCentralModal from './ConsultaBaseCentralModal';
+import { hasTabPermission, hasActionPermission } from '../utils/permissions';
 import {
   TIPOS_ATENCION,
   TIPOS_SOLICITUD,
@@ -42,7 +43,10 @@ function BuscadorClienteTab({ token, user, onNavigateToRegistroVisitas }) {
     return nodoNombre || ipNodo || '';
   };
 
-  const isATC = (user?.rol || user?.role || '').toUpperCase() === 'ATC';
+  const canRegistrarAtencion = hasActionPermission(user, 'clientes.registrar_atencion');
+  const canEditarDatosTecnicos = hasActionPermission(user, 'clientes.editar_datos_tecnicos');
+  const canSmartOLT = hasActionPermission(user, 'clientes.smartolt');
+  const canRegistrarVisita = hasTabPermission(user, 'registro');
 
   // Search states
   const [query, setQuery] = useState('');
@@ -110,7 +114,7 @@ function BuscadorClienteTab({ token, user, onNavigateToRegistroVisitas }) {
     "Router TPLink EX511", "Router Huawei AX3", "Router Huawei AX3S", "Router Huawei AX2",
     "ONT TPLink EXX530v", "ONT TPLink EXX231v", "Router Mercusys MR70X",
     "Router TPLink Archer AX10", "Router TPLink Archer AX12", "Router TPLink Archer AX53",
-    "TPLINK WIFI 6", "Router TPLink Archer C50", "Router TPLink Archer C64",
+    "Router TPLink Archer C50", "Router TPLink Archer C64",
     "Router TPLink Archer C80", "Router TPLink Archer C60", "Router TPLink Archer C20",
     "Router TPLink Archer C24", "Router TPLink EC225-G5", "Router TPLink EC220-G5",
     "Router TPLink HC220-G5", "Router Cudy WR1300", "Router Cudy X6", "Router Cudy M4 Mesh",
@@ -708,32 +712,34 @@ function BuscadorClienteTab({ token, user, onNavigateToRegistroVisitas }) {
 
         {/* Acciones Rápidas del Encabezado */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={() => {
-              setMasivoForm(prev => ({ ...prev, fecha: getTodayLocal() }));
-              setMasivoResult(null);
-              setShowMasivoModal(true);
-            }}
-            style={{
-              padding: '10px 16px',
-              borderRadius: '12px',
-              border: 'none',
-              background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
-              color: '#ffffff',
-              fontWeight: 800,
-              fontSize: '0.84rem',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              boxShadow: '0 4px 12px rgba(99, 102, 241, 0.25)'
-            }}
-            title="Registrar atenciones masivas por lote de contratos"
-          >
-            <i className="fa-solid fa-layer-group"></i>
-            <span>Carga Masiva</span>
-          </button>
+          {canRegistrarAtencion && (
+            <button
+              type="button"
+              onClick={() => {
+                setMasivoForm(prev => ({ ...prev, fecha: getTodayLocal() }));
+                setMasivoResult(null);
+                setShowMasivoModal(true);
+              }}
+              style={{
+                padding: '10px 16px',
+                borderRadius: '12px',
+                border: 'none',
+                background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
+                color: '#ffffff',
+                fontWeight: 800,
+                fontSize: '0.84rem',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                boxShadow: '0 4px 12px rgba(99, 102, 241, 0.25)'
+              }}
+              title="Registrar atenciones masivas por lote de contratos"
+            >
+              <i className="fa-solid fa-layer-group"></i>
+              <span>Carga Masiva</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1119,55 +1125,59 @@ function BuscadorClienteTab({ token, user, onNavigateToRegistroVisitas }) {
                 {/* Botones de acción del cliente */}
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                   {/* BOTÓN MEDIR SEÑAL ÓPTICA (OPCIÓN B) */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowOltModal(true);
-                      if (!diagnosticResult && !isMeasuring) {
-                        handleRunDiagnostic();
-                      }
-                    }}
-                    style={{
-                      background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
-                      border: 'none',
-                      color: '#ffffff',
-                      fontWeight: 800,
-                      fontSize: '0.8rem',
-                      padding: '6px 14px',
-                      borderRadius: '10px',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      boxShadow: '0 2px 8px rgba(2, 132, 199, 0.25)'
-                    }}
-                    title="Abrir diagnóstico óptico en vivo en la OLT"
-                  >
-                    <i className="fa-solid fa-bolt"></i>
-                    <span>⚡ Medir Señal Óptica</span>
-                  </button>
+                  {canSmartOLT && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowOltModal(true);
+                        if (!diagnosticResult && !isMeasuring) {
+                          handleRunDiagnostic();
+                        }
+                      }}
+                      style={{
+                        background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
+                        border: 'none',
+                        color: '#ffffff',
+                        fontWeight: 800,
+                        fontSize: '0.8rem',
+                        padding: '6px 14px',
+                        borderRadius: '10px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        boxShadow: '0 2px 8px rgba(2, 132, 199, 0.25)'
+                      }}
+                      title="Abrir diagnóstico óptico en vivo en la OLT"
+                    >
+                      <i className="fa-solid fa-bolt"></i>
+                      <span>⚡ Medir Señal Óptica</span>
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => handleOpenEditModal(selectedClient)}
-                    style={{
-                      background: 'var(--profile-bg)',
-                      border: '1px solid var(--border-color)',
-                      color: '#0284c7',
-                      fontWeight: 800,
-                      fontSize: '0.8rem',
-                      padding: '6px 14px',
-                      borderRadius: '10px',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px'
-                    }}
-                    title="Modificar IP, Equipos, SN o Nodo de este cliente"
-                  >
-                    <i className="fa-solid fa-pen-to-square"></i>
-                    <span>Editar Datos Técnicos</span>
-                  </button>
+                  {canEditarDatosTecnicos && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditModal(selectedClient)}
+                      style={{
+                        background: 'var(--profile-bg)',
+                        border: '1px solid var(--border-color)',
+                        color: '#0284c7',
+                        fontWeight: 800,
+                        fontSize: '0.8rem',
+                        padding: '6px 14px',
+                        borderRadius: '10px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px'
+                      }}
+                      title="Modificar IP, Equipos, SN o Nodo de este cliente"
+                    >
+                      <i className="fa-solid fa-pen-to-square"></i>
+                      <span>Editar Datos Técnicos</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -1634,15 +1644,17 @@ function BuscadorClienteTab({ token, user, onNavigateToRegistroVisitas }) {
               </div>
             </div>
 
-            {/* BOTONES DE ACCIÓN RÁPIDA: REGISTRAR ATENCIÓN Y REGISTRAR VISITA (Oculto para ATC) */}
-            <div style={{
-              marginTop: '20px',
-              borderTop: '2px solid var(--border-color)',
-              paddingTop: '16px',
-              display: 'grid',
-              gridTemplateColumns: isATC ? '1fr' : '1fr 1fr',
-              gap: '12px'
-            }}>
+            {/* BOTONES DE ACCIÓN RÁPIDA: REGISTRAR ATENCIÓN Y REGISTRAR VISITA */}
+            {(canRegistrarAtencion || canRegistrarVisita) && (
+              <div style={{
+                marginTop: '20px',
+                borderTop: '2px solid var(--border-color)',
+                paddingTop: '16px',
+                display: 'grid',
+                gridTemplateColumns: (canRegistrarAtencion && canRegistrarVisita) ? '1fr 1fr' : '1fr',
+                gap: '12px'
+              }}>
+                {canRegistrarAtencion && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1680,40 +1692,42 @@ function BuscadorClienteTab({ token, user, onNavigateToRegistroVisitas }) {
                     <i className="fa-solid fa-headset"></i>
                     <span>Registrar Atención</span>
                   </button>
+                )}
 
-                  {!isATC && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onNavigateToRegistroVisitas) {
-                          onNavigateToRegistroVisitas({
-                            ...selectedClient,
-                            problema: '',
-                            observacionCallcenter: ''
-                          });
-                        }
-                      }}
-                      style={{
-                        padding: '12px 18px',
-                        borderRadius: '14px',
-                        border: 'none',
-                        background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
-                        color: '#ffffff',
-                        fontWeight: 800,
-                        fontSize: '0.9rem',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '8px',
-                        boxShadow: '0 4px 14px rgba(5, 150, 105, 0.3)'
-                      }}
-                    >
-                      <i className="fa-solid fa-calendar-plus"></i>
-                      <span>Registrar Visita Técnica</span>
-                    </button>
-                  )}
-                </div>
+                {canRegistrarVisita && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onNavigateToRegistroVisitas) {
+                        onNavigateToRegistroVisitas({
+                          ...selectedClient,
+                          problema: '',
+                          observacionCallcenter: ''
+                        });
+                      }
+                    }}
+                    style={{
+                      padding: '12px 18px',
+                      borderRadius: '14px',
+                      border: 'none',
+                      background: 'linear-gradient(135deg, #059669 0%, #047857 100%)',
+                      color: '#ffffff',
+                      fontWeight: 800,
+                      fontSize: '0.9rem',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '8px',
+                      boxShadow: '0 4px 14px rgba(5, 150, 105, 0.3)'
+                    }}
+                  >
+                    <i className="fa-solid fa-calendar-plus"></i>
+                    <span>Registrar Visita Técnica</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       ) : (
@@ -2073,12 +2087,12 @@ function BuscadorClienteTab({ token, user, onNavigateToRegistroVisitas }) {
                       <i className="fa-solid fa-circle-exclamation"></i> Visita Técnica Requerida
                     </strong>
                     <span style={{ fontSize: '0.78rem', color: 'var(--sidebar-text)' }}>
-                      {isATC 
-                        ? 'Esta atención requiere visita técnica y será guardada para la cola de Call Center.' 
+                      {!canRegistrarVisita
+                        ? 'Esta atención requiere visita técnica y será guardada para la cola de Call Center.'
                         : 'Guarda esta atención y pasa directamente al agendamiento completo con la información precargada.'}
                     </span>
                   </div>
-                  {!isATC && (
+                  {canRegistrarVisita && (
                     <button
                       type="button"
                       disabled={submittingAtencion}

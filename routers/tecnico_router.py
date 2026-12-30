@@ -110,10 +110,24 @@ def api_panel_tecnico(nombre_tecnico):
                 (v.get('tecnico_apoyo') or '').upper() == nombre_real_upper)
             and v.get('estado') not in ('CANCELADA', 'SOLVENTADA_REMOTA')
         ]
-        
+
+        # Traer también visitas abiertas de días anteriores recientes (últimos 7 días) para que pueda cerrarlas
+        cursor.execute("""
+            SELECT * FROM visitas_tecnicas
+            WHERE UPPER(TRIM(COALESCE(tecnico_principal, ''))) = %s
+              AND UPPER(TRIM(COALESCE(estado, ''))) IN ('EN_RUTA', 'EN_PROGRESO', 'EN_SITIO')
+              AND DATE(fecha_programada) >= DATE_SUB(%s, INTERVAL 7 DAY)
+              AND DATE(fecha_programada) < %s
+            ORDER BY fecha_programada ASC, id_visita ASC
+        """, (nombre_real_upper, hoy, hoy))
+        visitas_rezagadas = cursor.fetchall()
+        for idx_rez, vr in enumerate(visitas_rezagadas, start=1):
+            vr['_atrasada_otro_dia'] = True
+            vr['numero_parada'] = 0
+
         from optimizador import optimizar_ruta_tecnico
-        visitas_del_tecnico = optimizar_ruta_tecnico(visitas_del_tecnico, lat_act, lon_act)
-        visitas_del_tecnico = parsear_informacion_tecnica(visitas_del_tecnico)
+        visitas_hoy_opt = optimizar_ruta_tecnico(visitas_del_tecnico, lat_act, lon_act)
+        visitas_del_tecnico = parsear_informacion_tecnica(visitas_rezagadas + visitas_hoy_opt)
         
         soluciones = obtener_soluciones_activas()
         
@@ -372,6 +386,59 @@ def obtener_soluciones_activas():
             conexion.close()
 
 
+def _verificar_visita_abierta_tecnico(cursor, tecnico_nombre, id_visita, hoy_str, incluir_en_ruta_hoy=True):
+    """Impide iniciar otra visita si el técnico aún tiene una visita abierta (EN_PROGRESO / EN_SITIO / EN_RUTA) en los últimos 7 días o hoy."""
+    if not tecnico_nombre:
+        return None
+    tec_norm = str(tecnico_nombre).strip().upper()
+    if not tec_norm or tec_norm == 'NO TECNICO':
+        return None
+
+    # 1. Visitas atascadas de días anteriores recientes (últimos 7 días)
+    cursor.execute("""
+        SELECT id_visita, cliente, fecha_programada, estado
+        FROM visitas_tecnicas
+        WHERE UPPER(TRIM(COALESCE(tecnico_principal, ''))) = %s
+          AND UPPER(TRIM(COALESCE(estado, ''))) IN ('EN_RUTA', 'EN_PROGRESO', 'EN_SITIO')
+          AND DATE(fecha_programada) >= DATE_SUB(%s, INTERVAL 7 DAY)
+          AND DATE(fecha_programada) < %s
+          AND id_visita != %s
+        ORDER BY fecha_programada DESC, id_visita DESC
+        LIMIT 1
+    """, (tec_norm, hoy_str, hoy_str, id_visita))
+    prev_abierta = cursor.fetchone()
+    if prev_abierta:
+        p_id = prev_abierta[0] if not isinstance(prev_abierta, dict) else prev_abierta['id_visita']
+        p_cli = prev_abierta[1] if not isinstance(prev_abierta, dict) else prev_abierta['cliente']
+        p_fecha = prev_abierta[2] if not isinstance(prev_abierta, dict) else prev_abierta['fecha_programada']
+        p_est = prev_abierta[3] if not isinstance(prev_abierta, dict) else prev_abierta['estado']
+        return (
+            f"Tienes la visita #VT-{p_id} ({p_cli}) del {p_fecha} aún en estado {p_est}. "
+            "Ciérrala desde tu agenda (aparece arriba marcada DE OTRO DÍA) o solicita a Call Center desbloquearla antes de iniciar una nueva."
+        )
+
+    # 2. Visita activa HOY
+    estados_hoy = ('EN_RUTA', 'EN_PROGRESO', 'EN_SITIO') if incluir_en_ruta_hoy else ('EN_PROGRESO', 'EN_SITIO')
+    placeholders = ", ".join(["%s"] * len(estados_hoy))
+    cursor.execute(f"""
+        SELECT id_visita, cliente, estado
+        FROM visitas_tecnicas
+        WHERE (UPPER(TRIM(COALESCE(tecnico_principal, ''))) = %s OR UPPER(TRIM(COALESCE(tecnico_apoyo, ''))) = %s)
+          AND UPPER(TRIM(COALESCE(estado, ''))) IN ({placeholders})
+          AND id_visita != %s
+          AND fecha_programada = %s
+        ORDER BY id_visita DESC
+        LIMIT 1
+    """, (tec_norm, tec_norm, *estados_hoy, id_visita, hoy_str))
+    hoy_abierta = cursor.fetchone()
+    if hoy_abierta:
+        h_id = hoy_abierta[0] if not isinstance(hoy_abierta, dict) else hoy_abierta['id_visita']
+        h_cli = hoy_abierta[1] if not isinstance(hoy_abierta, dict) else hoy_abierta['cliente']
+        h_est = hoy_abierta[2] if not isinstance(hoy_abierta, dict) else hoy_abierta['estado']
+        return f"Aún tienes la visita #VT-{h_id} ({h_cli}) en estado {h_est}. Finalízala o regrésala antes de iniciar otra."
+    return None
+
+
 # --- 2. NUEVO: BOTÓN "VOY EN CAMINO" (Arranca el traslado) ---
 @tecnico_bp.route('/api/tecnico/en_camino/<int:id_visita>', methods=['POST'])
 def en_camino_visita(id_visita):
@@ -404,23 +471,11 @@ def en_camino_visita(id_visita):
             return jsonify({"status": "error", "message": f"Esta visita se encuentra {estado_actual.lower()} y no puede iniciarse en ruta."}), 400
 
         if tecnico_nombre:
-            cursor.execute("""
-                SELECT id_visita, cliente, estado 
-                FROM visitas_tecnicas 
-                WHERE (tecnico_principal = %s OR tecnico_apoyo = %s) 
-                  AND estado IN ('EN_RUTA', 'EN_PROGRESO')
-                  AND id_visita != %s
-                  AND fecha_programada = %s
-                LIMIT 1
-            """, (tecnico_nombre, tecnico_nombre, id_visita, date.today().isoformat()))
-            activa = cursor.fetchone()
-            if activa:
-                est_txt = "en ruta" if activa[2] == 'EN_RUTA' else "en progreso"
-                return jsonify({
-                    "status": "error",
-                    "message": f"Ya tienes la visita #{activa[0]} ({activa[1]}) {est_txt}. Debes finalizarla o posponerla antes de iniciar otra."
-                }), 400
-            
+            hoy_str = date.today().isoformat()
+            err_bloq = _verificar_visita_abierta_tecnico(cursor, tecnico_nombre, id_visita, hoy_str, incluir_en_ruta_hoy=True)
+            if err_bloq:
+                return jsonify({"status": "error", "message": err_bloq}), 400
+
             cursor.execute("""
                 UPDATE visitas_tecnicas 
                 SET estado = 'PENDIENTE'
@@ -428,7 +483,7 @@ def en_camino_visita(id_visita):
                   AND estado IN ('EN_RUTA', 'EN_PROGRESO')
                   AND id_visita != %s
                   AND fecha_programada = %s
-            """, (tecnico_nombre, tecnico_nombre, id_visita, date.today().isoformat()))
+            """, (tecnico_nombre, tecnico_nombre, id_visita, hoy_str))
             conexion.commit()
 
         # Preservar siempre el token existente de la visita; nunca sobrescribirlo si ya fue asignado
@@ -510,22 +565,11 @@ def iniciar_visita(id_visita):
         tecnico_nombre = tec_row[0] if tec_row else None
         
         if tecnico_nombre:
-            cursor.execute("""
-                SELECT id_visita, cliente, estado 
-                FROM visitas_tecnicas 
-                WHERE (tecnico_principal = %s OR tecnico_apoyo = %s) 
-                  AND estado = 'EN_PROGRESO'
-                  AND id_visita != %s
-                  AND fecha_programada = %s
-                LIMIT 1
-            """, (tecnico_nombre, tecnico_nombre, id_visita, date.today().isoformat()))
-            activa = cursor.fetchone()
-            if activa:
-                return jsonify({
-                    "status": "error",
-                    "message": f"Ya tienes la visita #{activa[0]} ({activa[1]}) en progreso. Debes finalizarla o posponerla antes de iniciar otra."
-                }), 400
-            
+            hoy_str = date.today().isoformat()
+            err_bloq = _verificar_visita_abierta_tecnico(cursor, tecnico_nombre, id_visita, hoy_str, incluir_en_ruta_hoy=False)
+            if err_bloq:
+                return jsonify({"status": "error", "message": err_bloq}), 400
+
             cursor.execute("""
                 UPDATE visitas_tecnicas 
                 SET estado = 'PENDIENTE'
@@ -533,7 +577,7 @@ def iniciar_visita(id_visita):
                   AND estado IN ('EN_RUTA', 'EN_PROGRESO')
                   AND id_visita != %s
                   AND fecha_programada = %s
-            """, (tecnico_nombre, tecnico_nombre, id_visita, date.today().isoformat()))
+            """, (tecnico_nombre, tecnico_nombre, id_visita, hoy_str))
             conexion.commit()
 
         # Generar token de rastreo si no existe para la firma remota
@@ -688,14 +732,60 @@ def finalizar_visita(id_visita):
         if not firma_final_filename:
             raise Exception("No se puede finalizar la visita sin la firma de conformidad del cliente.")
 
-        # 1. Actualizar la visita técnica
+        # 1. Actualizar la visita técnica + detectar Token de Cambio de Routers (Segunda Zona WiFi)
         sn_nuevo = datos.get('numero_serie_onu') or datos.get('numero_serie')
         sn_onu_normalizado = normalizar_gpon_sn(sn_nuevo) if sn_nuevo else None
         sn_router = datos.get('numero_serie_router')
         router_secundario = datos.get('router_secundario')
         sn_router_secundario = datos.get('numero_serie_router_secundario')
         tipo_mesh = datos.get('tipo_mesh')
-        cantidad_routers = datos.get('cantidad_routers') or 1
+        has_sec_now = bool((router_secundario or '').strip()) or bool((sn_router_secundario or '').strip())
+        try:
+            cantidad_routers = max(int(datos.get('cantidad_routers') or 1), 2 if has_sec_now else 1)
+        except Exception:
+            cantidad_routers = 2 if has_sec_now else 1
+
+        # Leer datos de la visita y estado previo del contrato ANTES de actualizar directorio_clientes
+        cursor.execute("SELECT contrato, problema, es_instalacion FROM visitas_tecnicas WHERE id_visita = %s", (id_visita,))
+        vt_pre = cursor.fetchone()
+        contrato_pre = vt_pre['contrato'] if vt_pre else None
+
+        routers_antes = 1
+        sn_sec_prev = ''
+        if contrato_pre:
+            c_pre_val = str(contrato_pre).strip().upper()
+            c_pre_clean = c_pre_val.lstrip('0')
+            cursor.execute("""
+                SELECT cantidad_routers, numero_serie_router_secundario
+                FROM directorio_clientes
+                WHERE UPPER(contrato) = %s OR UPPER(contrato) = %s
+                LIMIT 1
+            """, (c_pre_val, c_pre_clean))
+            dir_pre = cursor.fetchone()
+            if dir_pre:
+                try:
+                    routers_antes = max(1, int(dir_pre.get('cantidad_routers') or 1))
+                except Exception:
+                    routers_antes = 1
+                sn_sec_prev = str(dir_pre.get('numero_serie_router_secundario') or '').strip().upper()
+
+        sn_sec_now = str(sn_router_secundario or '').strip().upper()
+        obs_up = str(observacion or '').upper()
+        prob_up = str((vt_pre or {}).get('problema') or '').upper()
+        token_2da_zona = 1 if (
+            cantidad_routers > routers_antes
+            or (sn_sec_now and sn_sec_now != sn_sec_prev)
+            or (cantidad_routers >= 2 and (
+                'INSTALAR ROUTER' in prob_up
+                or 'INSTALACION DE ADICIONAL' in prob_up
+                or any(k in obs_up for k in ('SEGUNDA ZONA', '2DA ZONA', 'ROUTER ADICIONAL', 'CROSSELLING'))
+            ))
+        ) else 0
+
+        from utils_equipos import inferir_categoria_segunda_zona
+        categoria_sec = datos.get('categoria_router_secundario') or (
+            inferir_categoria_segunda_zona(observacion) if token_2da_zona else None
+        )
 
         query = """
             UPDATE visitas_tecnicas 
@@ -711,6 +801,10 @@ def finalizar_visita(id_visita):
                 numero_serie_router_secundario = COALESCE(%s, numero_serie_router_secundario),
                 tipo_mesh = COALESCE(%s, tipo_mesh),
                 cantidad_routers = %s,
+                routers_antes = %s,
+                routers_despues = %s,
+                instalacion_segunda_zona = %s,
+                categoria_router_secundario = COALESCE(%s, categoria_router_secundario),
                 coordenadas_tecnico = %s,
                 equipos_juntos = %s,
                 foto_equipos = %s,
@@ -725,6 +819,7 @@ def finalizar_visita(id_visita):
         cursor.execute(query, (
             solucion, observacion, onu, sn_onu_normalizado, router, sn_router,
             router_secundario, sn_router_secundario, tipo_mesh, cantidad_routers,
+            routers_antes, cantidad_routers, token_2da_zona, categoria_sec,
             coordenadas,
             equipos_juntos_val, foto_equipos_filename, foto_equipos_2_filename,
             firma_final_filename,

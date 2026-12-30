@@ -131,6 +131,9 @@ def api_v2_login():
             except Exception as e_chk:
                 print(f"Error verificando rol técnico mixto: {e_chk}")
 
+            from utils_permisos import resolve_user_permissions
+            permisos_resueltos = resolve_user_permissions(usuario.get('rol'), usuario.get('permisos_json'))
+
             return jsonify({
                 "status": "success",
                 "message": "Autenticación exitosa",
@@ -141,7 +144,8 @@ def api_v2_login():
                     "rol": usuario['rol'],
                     "primer_ingreso": usuario.get('primer_ingreso', 0),
                     "es_tecnico_mixto": es_tecnico_mixto,
-                    "tecnico_nombre_asociado": tecnico_nombre_asociado
+                    "tecnico_nombre_asociado": tecnico_nombre_asociado,
+                    "permisos": permisos_resueltos
                 }
             })
         else:
@@ -157,6 +161,32 @@ def api_v2_login():
     finally:
         cursor.close()
         conexion.close()
+
+
+@api_v2_bp.route('/api/me/permisos', methods=['GET'])
+def api_me_permisos():
+    """Retorna el rol vigente y los permisos resueltos actualizados del usuario autenticado."""
+    from utils_permisos import (
+        get_authenticated_user_with_permissions,
+        PERMISOS_CATALOGO,
+        ROLE_DEFAULT_PERMISSIONS,
+    )
+    user = get_authenticated_user_with_permissions()
+    if not user:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+
+    return jsonify({
+        "status": "success",
+        "usuario": {
+            "id": user.get("id_usuario"),
+            "nombre": user.get("nombre"),
+            "email": user.get("email"),
+            "rol": user.get("rol"),
+            "permisos": user.get("permisos")
+        },
+        "catalogo": PERMISOS_CATALOGO,
+        "plantillas": ROLE_DEFAULT_PERMISSIONS
+    })
 
 
 @api_v2_bp.route('/api/v2/cambiar_password_primer_ingreso', methods=['POST'])
@@ -517,15 +547,12 @@ def api_v2_tecnicos():
 
 @api_v2_bp.route('/api/v2/visitas', methods=['POST'])
 def api_v2_create_visita():
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        user = verify_token(token)
-    elif 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'rol': session.get('user_role'), 'nombre': session.get('user_name')}
-
+    from utils_permisos import get_authenticated_user_with_permissions, has_permission
+    user = get_authenticated_user_with_permissions()
     if not user:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
+    if not has_permission(user, 'registro'):
+        return jsonify({"status": "error", "message": "No tienes permiso para registrar visitas."}), 403
 
     creado_por = user.get('nombre') or user.get('username') or 'Call Center'
     datos = request.get_json() or {}
@@ -555,10 +582,11 @@ def api_v2_create_visita():
     telefonos = datos.get('telefonos')
     sector = datos.get('sector')
     
+    from utils import sincronizar_direccion_con_coordenadas
     dir_texto = datos.get('direccion', '')
     lat = str(datos.get('latitud', '')).strip()
     lon = str(datos.get('longitud', '')).strip()
-    direccion_completa = f"{dir_texto} ({lat}, {lon})" if lat and lon else dir_texto
+    direccion_completa = sincronizar_direccion_con_coordenadas(dir_texto, lat, lon)
     
     try:
         lat_val = float(lat) if lat else None

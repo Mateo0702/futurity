@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { BrowserMultiFormatReader, BarcodeFormat, DecodeHintType } from '@zxing/library';
 import { createWorker } from 'tesseract.js';
 import FirmaCanvasModal from './FirmaCanvasModal';
+import { formatDireccionConCoords } from '../utils/coordenadas';
 
 function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdmin, canSwitchToAdmin }) {
   const tecnicoName = tecnicoNombreParam || user?.nombre || '';
@@ -2885,10 +2886,36 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
                     );
                   }
 
+                  const visitasAtrasadasAbiertas = visitasPendientes.filter(x => x._atrasada_otro_dia);
+
                   return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+                      {visitasAtrasadasAbiertas.length > 0 && filtroAgenda !== 'FINALIZADAS' && (
+                        <div style={{
+                          background: 'linear-gradient(135deg, rgba(239, 68, 68, 0.14), rgba(245, 158, 11, 0.12))',
+                          border: '1px solid rgba(239, 68, 68, 0.45)',
+                          borderRadius: '14px',
+                          padding: '14px 16px',
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: '12px'
+                        }}>
+                          <div style={{ fontSize: '1.3rem', lineHeight: 1 }}>⏰</div>
+                          <div>
+                            <div style={{ fontWeight: 900, fontSize: '0.92rem', color: '#fca5a5', marginBottom: '3px' }}>
+                              Tienes {visitasAtrasadasAbiertas.length} visita{visitasAtrasadasAbiertas.length > 1 ? 's' : ''} abierta{visitasAtrasadasAbiertas.length > 1 ? 's' : ''} de días anteriores
+                            </div>
+                            <div style={{ fontSize: '0.8rem', color: 'var(--text-main)', opacity: 0.9, lineHeight: 1.4 }}>
+                              Toca la tarjeta marcada <b>DE OTRO DÍA</b> abajo para finalizarla (o pide a Call Center desbloquearla) antes de iniciar tus visitas de hoy.
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
                       {visitasFiltradas.map((v) => {
+                        const esAtrasada = Boolean(v._atrasada_otro_dia && v.estado !== 'FINALIZADA');
                         const borderLeftColor = 
+                          esAtrasada ? '#ef4444' :
                           v.estado === 'EN_RUTA' ? '#f59e0b' : 
                           v.estado === 'EN_PROGRESO' ? '#3b82f6' : 
                           v.estado === 'FINALIZADA' ? '#10b981' : '#94a3b8';
@@ -2904,14 +2931,21 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
                               setActiveSubTab(v.estado === 'FINALIZADA' ? 'tab-acciones' : 'tab-cliente');
                               setOltResult(null);
                             }}
-                            style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderLeft: `6px solid ${borderLeftColor}`, borderRadius: '14px', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '10px', cursor: 'pointer', boxShadow: 'var(--shadow-sm)', transition: 'transform 0.15s ease', position: 'relative' }}
+                            style={{ background: 'var(--card-bg)', border: esAtrasada ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid var(--border-color)', borderLeft: `6px solid ${borderLeftColor}`, borderRadius: '14px', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '10px', cursor: 'pointer', boxShadow: 'var(--shadow-sm)', transition: 'transform 0.15s ease', position: 'relative' }}
                           >
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', paddingRight: '25px' }}>
                               <div>
                                 <h4 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 850, color: 'var(--text-main)' }}>
-                                  {v.es_instalacion === 1 ? `🔌 Instalación #${stopNumber}` : `🎫 Ticket #${stopNumber}`}
+                                  {esAtrasada
+                                    ? (v.es_instalacion === 1 ? '🔌 Instalación sin cerrar' : '🎫 Ticket sin cerrar')
+                                    : (v.es_instalacion === 1 ? `🔌 Instalación #${stopNumber}` : `🎫 Ticket #${stopNumber}`)}
                                 </h4>
                                 <small style={{ color: 'var(--sidebar-text)', fontWeight: 600 }}>Ref: #VT-{v.id_visita}</small>
+                                {esAtrasada && (
+                                  <span style={{ marginLeft: '8px', fontSize: '0.68rem', fontWeight: 900, color: '#ffffff', background: '#dc2626', padding: '2px 7px', borderRadius: '6px' }}>
+                                    ⏰ DE OTRO DÍA ({String(v.fecha_programada || '').slice(0, 10)})
+                                  </span>
+                                )}
                               </div>
                               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
                                 <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '3px 8px', borderRadius: '6px', background: v.estado === 'FINALIZADA' ? 'rgba(16, 185, 129, 0.15)' : v.estado === 'EN_PROGRESO' ? 'rgba(59, 130, 246, 0.15)' : v.estado === 'EN_RUTA' ? 'rgba(245, 158, 11, 0.15)' : 'rgba(148, 163, 184, 0.15)', color: v.estado === 'FINALIZADA' ? '#10b981' : v.estado === 'EN_PROGRESO' ? '#3b82f6' : v.estado === 'EN_RUTA' ? '#f59e0b' : '#64748b' }}>
@@ -3595,11 +3629,18 @@ function TecnicoPanel({ token, user, tecnicoNombreParam, onLogout, onSwitchToAdm
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)', borderRadius: '12px', padding: '14px 16px' }}>
                   <div style={{ flexGrow: 1, paddingRight: '10px' }}>
                     <strong style={{ color: '#64748b', fontSize: '0.75rem', display: 'block' }}>Dirección / Ubicación</strong>
-                    <span style={{ color: '#f8fafc', fontWeight: 700, fontSize: '0.9rem' }}>{activeVisita.direccion} ({activeVisita.sector})</span>
+                    <span style={{ color: '#f8fafc', fontWeight: 700, fontSize: '0.9rem' }}>
+                      {formatDireccionConCoords(activeVisita.direccion, activeVisita.latitud, activeVisita.longitud)} ({activeVisita.sector})
+                    </span>
                   </div>
                   <button 
                     type="button" 
-                    onClick={() => abrirNavegadorGPS(activeVisita.direccion, activeVisita.sector, activeVisita.coordenadas)} 
+                    onClick={() => {
+                      const coords = (activeVisita.latitud != null && activeVisita.latitud !== '' && activeVisita.longitud != null && activeVisita.longitud !== '')
+                        ? `${activeVisita.latitud}, ${activeVisita.longitud}`
+                        : activeVisita.coordenadas;
+                      abrirNavegadorGPS(activeVisita.direccion, activeVisita.sector, coords);
+                    }} 
                     style={{ background: '#3b82f6', color: 'white', border: 'none', borderRadius: '8px', padding: '8px 14px', fontWeight: 800, fontSize: '0.8rem', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}
                   >
                     <i className="fa-solid fa-map-location-dot"></i> Ir al Mapa

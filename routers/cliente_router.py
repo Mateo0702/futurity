@@ -120,13 +120,16 @@ def api_rastreo_ubicacion(token):
             except:
                 pass
 
+        from utils import sincronizar_direccion_con_coordenadas
+        direccion_mostrada = sincronizar_direccion_con_coordenadas(visita.get('direccion') or '', dest_lat, dest_lon) if (dest_lat is not None and dest_lon is not None) else (visita.get('direccion') or '')
+
         resp = jsonify({
             "status": "ok",
             "id_visita": visita['id_visita'],
             "cliente": visita.get('cliente') or 'Estimado/a Cliente',
             "contrato": visita.get('contrato') or 'S/C',
             "sector": visita.get('sector') or '',
-            "direccion": visita.get('direccion') or '',
+            "direccion": direccion_mostrada,
             "fecha_programada": str(visita['fecha_programada']) if visita.get('fecha_programada') else None,
             "preferencia_horaria": visita.get('preferencia_horaria') or 'En el transcurso del día',
             "servicio": visita.get('servicio') or '',

@@ -125,47 +125,16 @@ def buscar_contrato_json():
         conn.close()
 
 def obtener_usuario_actual(req):
-
-    auth_header = req.headers.get('Authorization')
-    if auth_header and auth_header.startswith("Bearer "):
-        from utils_jwt import verify_token
-        u = verify_token(auth_header)
-        if u:
-            agente_nombre = u.get('nombre') or u.get('name') or u.get('username')
-            conn = get_db_connection()
-            if conn:
-                try:
-                    cursor = conn.cursor(dictionary=True)
-                    cursor.execute("SELECT nombre FROM usuarios_callcenter WHERE id_usuario = %s OR email = %s", (u.get('sub'), u.get('username')))
-                    row = cursor.fetchone()
-                    if row and row.get('nombre'):
-                        agente_nombre = row['nombre']
-                except Exception as ex_u:
-                    print("Error resolving agent name:", ex_u)
-                finally:
-                    conn.close()
-            return {
-                'id_usuario': u.get('sub'),
-                'username': u.get('username'),
-                'nombre': agente_nombre or session.get('user_name', 'Call Center'),
-                'rol': u.get('role') or session.get('user_role', 'ASESOR')
-            }
-    if 'user_id' in session:
-        return {
-            'id_usuario': session['user_id'],
-            'username': session.get('username'),
-            'nombre': session.get('user_name', 'Call Center'),
-            'rol': session.get('user_role', 'ASESOR')
-        }
-    return None
+    from utils_permisos import get_authenticated_user_with_permissions
+    return get_authenticated_user_with_permissions()
 
 @atenciones_bp.route('/api/admin/atenciones', methods=['POST'])
 def registrar_atencion():
+    from utils_permisos import has_permission
     user = obtener_usuario_actual(request)
     if not user:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
-    user_role = (user.get('rol') or user.get('role') or '').upper()
-    if user_role not in ['ADMIN', 'ASESOR', 'ATC', 'ATC_AUDITOR']:
+    if not has_permission(user, 'clientes.registrar_atencion'):
         return jsonify({"status": "error", "message": "No tienes privilegios para registrar atenciones."}), 403
         
     # Obtener parámetros del JSON o del formulario
@@ -283,11 +252,11 @@ def registrar_atencion():
 
 @atenciones_bp.route('/api/admin/atenciones/recientes', methods=['GET'])
 def atenciones_recientes():
+    from utils_permisos import has_any_permission
     user = obtener_usuario_actual(request)
     if not user:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
-    user_role = (user.get('rol') or user.get('role') or '').upper()
-    if user_role not in ['ADMIN', 'ASESOR', 'ATC', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
+    if not has_any_permission(user, ['clientes.registrar_atencion', 'buscar-cliente']):
         return jsonify({"status": "error", "message": "No tienes privilegios para ver atenciones."}), 403
     
     conn = get_db_connection()
@@ -342,19 +311,11 @@ def atenciones_recientes():
 
 @atenciones_bp.route('/api/admin/metricas_atenciones', methods=['GET'])
 def metricas_atenciones():
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    if not user and 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'rol': session.get('user_role'), 'role': session.get('user_role')}
-
+    from utils_permisos import has_permission
+    user = obtener_usuario_actual(request)
     if not user:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
-    
-    user_role = user.get('role') or user.get('rol')
-    if user_role not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
+    if not has_permission(user, 'metricas'):
         return jsonify({"status": "error", "message": "No tienes privilegios para ver métricas de atenciones."}), 403
 
     # Obtener parámetros de filtros (hoy y hace 3 meses por defecto si no se especifican)
@@ -577,17 +538,17 @@ def historial_unificado():
         c_list = list(c_variants) if c_variants else ([contrato_raw] if contrato_raw else [])
         placeholders_c = ', '.join(['%s'] * len(c_list)) if c_list else '%s'
         
-        # 1. Atenciones del último año
+        # 1. Atenciones del último año (estrictamente por contrato si se especifica)
         try:
-            params_at = list(c_list) if c_list else ['']
-            cond_at_parts = []
             if c_list:
-                cond_at_parts.append(f"contrato IN ({placeholders_c})")
-            if cliente:
-                cond_at_parts.append("cliente = %s")
-                params_at.append(cliente)
-                
-            cond_at = " OR ".join(cond_at_parts) if cond_at_parts else "1=0"
+                params_at = list(c_list)
+                cond_at = f"contrato IN ({placeholders_c})"
+            elif cliente:
+                params_at = [cliente]
+                cond_at = "cliente = %s"
+            else:
+                params_at = []
+                cond_at = "1=0"
             
             q_at = f"""
                 SELECT id_atencion, fecha, hora, tipo_atencion, tipo_solicitud, medio_contacto, 
@@ -632,17 +593,17 @@ def historial_unificado():
         except Exception as ex_at:
             print("Error al consultar atenciones en historial unificado:", ex_at)
             
-        # 2. Visitas técnicas del último año
+        # 2. Visitas técnicas del último año (estrictamente por contrato si se especifica)
         try:
-            params_vis = list(c_list) if c_list else ['']
-            cond_vis_parts = []
             if c_list:
-                cond_vis_parts.append(f"contrato IN ({placeholders_c})")
-            if cliente:
-                cond_vis_parts.append("cliente = %s")
-                params_vis.append(cliente)
-                
-            cond_vis = " OR ".join(cond_vis_parts) if cond_vis_parts else "1=0"
+                params_vis = list(c_list)
+                cond_vis = f"contrato IN ({placeholders_c})"
+            elif cliente:
+                params_vis = [cliente]
+                cond_vis = "cliente = %s"
+            else:
+                params_vis = []
+                cond_vis = "1=0"
                 
             q_vis = f"""
                 SELECT id_visita, fecha_programada, preferencia_horaria, problema, observacion_callcenter, 
@@ -793,11 +754,11 @@ def kpis_estado_clientes():
 
 @atenciones_bp.route('/api/admin/atenciones/masivo', methods=['POST'])
 def registrar_atenciones_masivo():
+    from utils_permisos import has_permission
     user = obtener_usuario_actual(request)
     if not user:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
-    user_role = (user.get('rol') or user.get('role') or '').upper()
-    if user_role not in ['ADMIN', 'ASESOR', 'ATC', 'ATC_AUDITOR']:
+    if not has_permission(user, 'clientes.registrar_atencion'):
         return jsonify({"status": "error", "message": "No tienes privilegios para registrar atenciones."}), 403
 
     data = request.get_json() if request.is_json else request.form
@@ -1196,19 +1157,11 @@ def api_cliente_catalogo_equipos():
 
 @atenciones_bp.route('/api/cliente/actualizar_datos_tecnicos', methods=['POST'])
 def actualizar_datos_tecnicos_cliente():
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    elif 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'rol': session.get('user_role')}
-
+    from utils_permisos import has_permission
+    user = obtener_usuario_actual(request)
     if not user:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
-    
-    user_role = (user.get('role') or user.get('rol') or '').upper()
-    if user_role not in ['ADMIN', 'ASESOR', 'ATC', 'CALIDAD', 'BODEGA', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
+    if not has_permission(user, 'clientes.editar_datos_tecnicos'):
         return jsonify({"status": "error", "message": "No tienes permisos para modificar datos técnicos de clientes"}), 403
 
     datos = request.get_json() or {}
@@ -1310,18 +1263,12 @@ def actualizar_datos_tecnicos_cliente():
 
 @atenciones_bp.route('/api/admin/smartolt/diagnostico/<sn>', methods=['GET'])
 def diagnostico_smartolt(sn):
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    elif 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'rol': session.get('user_role')}
-
+    from utils_permisos import has_permission
+    user = obtener_usuario_actual(request)
     if not user:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
     user_role = (user.get('role') or user.get('rol') or '').upper()
-    if user_role not in ['ADMIN', 'ASESOR', 'TECNICO', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'BODEGA', 'SUPERVISOR_ATC']:
+    if user_role != 'TECNICO' and not has_permission(user, 'clientes.smartolt'):
         return jsonify({"status": "error", "message": "No tienes privilegios para consultar diagnóstico"}), 403
         
     import urllib.request
@@ -1596,10 +1543,11 @@ def asignar_auditoria_atencion(conn, cursor, id_atencion, contrato, cliente, tel
 
 @atenciones_bp.route('/api/atc/auditoria/lista', methods=['GET'])
 def api_atc_auditoria_lista():
+    from utils_permisos import has_permission
     user = obtener_usuario_actual(request)
     if not user:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
-    if user.get('rol') not in ['ADMIN', 'ATC_AUDITOR', 'AUDITOR', 'SUPERVISOR_ATC']:
+    if not has_permission(user, 'auditoria-atc'):
         return jsonify({"status": "error", "message": "Acceso restringido a auditores ATC."}), 403
 
     fecha = request.args.get('fecha', date.today().isoformat()).strip()
@@ -1685,10 +1633,11 @@ def api_atc_auditoria_lista():
 
 @atenciones_bp.route('/api/atc/auditoria/guardar', methods=['POST'])
 def api_atc_auditoria_guardar():
+    from utils_permisos import has_permission
     user = obtener_usuario_actual(request)
     if not user:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
-    if user.get('rol') not in ['ADMIN', 'ATC_AUDITOR', 'AUDITOR', 'SUPERVISOR_ATC']:
+    if not has_permission(user, 'auditoria-atc'):
         return jsonify({"status": "error", "message": "Acceso restringido a auditores ATC."}), 403
 
     data = request.get_json() or {}
@@ -1783,9 +1732,12 @@ def api_atc_auditoria_guardar():
 
 @atenciones_bp.route('/api/atc/auditoria/metricas', methods=['GET'])
 def api_atc_auditoria_metricas():
+    from utils_permisos import has_any_permission
     user = obtener_usuario_actual(request)
     if not user:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
+    if not has_any_permission(user, ['metricas.calidad_atc', 'auditoria-atc']):
+        return jsonify({"status": "error", "message": "Sin permiso para métricas de calidad ATC."}), 403
 
     fecha_inicio = request.args.get('fecha_inicio', '').strip()
     fecha_fin = request.args.get('fecha_fin', '').strip()
@@ -1988,7 +1940,7 @@ def api_atc_auditoria_metricas():
             "critico": int(dist_row.get('critico') or 0)
         }
 
-        # 7. Motivos de No Auditar
+        # 7. Motivos de No Auditar (todos + top 6)
         query_mot = f"""
             SELECT 
                 COALESCE(NULLIF(TRIM(justificacion_no_auditar), ''), 'SIN JUSTIFICACIÓN') as motivo,
@@ -2000,10 +1952,19 @@ def api_atc_auditoria_metricas():
               {cond_extra}
             GROUP BY motivo
             ORDER BY total DESC
-            LIMIT 6
         """
         cursor.execute(query_mot, tuple([fecha_inicio, fecha_fin] + params_extra))
-        motivos_no_auditar = [{"motivo": m['motivo'], "total": int(m['total'])} for m in cursor.fetchall()]
+        raw_motivos = cursor.fetchall()
+        total_motivos_cnt = sum(int(m['total'] or 0) for m in raw_motivos)
+        motivos_no_auditar_todos = [
+            {
+                "motivo": m['motivo'],
+                "total": int(m['total']),
+                "porcentaje": round((int(m['total']) / total_motivos_cnt * 100), 1) if total_motivos_cnt > 0 else 0.0
+            }
+            for m in raw_motivos
+        ]
+        motivos_no_auditar = motivos_no_auditar_todos[:6]
 
         # 8. Asesores disponibles (Call Center)
         cursor.execute(f"SELECT DISTINCT agente_evaluado FROM auditoria_calidad_atenciones WHERE 1=1 {filtro_cc} ORDER BY agente_evaluado")
@@ -2036,6 +1997,7 @@ def api_atc_auditoria_metricas():
             "evolucion_diaria": evolucion_diaria,
             "distribucion_notas": distribucion_notas,
             "motivos_no_auditar": motivos_no_auditar,
+            "motivos_no_auditar_todos": motivos_no_auditar_todos,
             "asesores_disponibles": asesores_disponibles
         })
     except Exception as e:

@@ -75,7 +75,11 @@ def update():
             ("arcotel_p3_disponibilidad", "INT DEFAULT NULL"),
             ("arcotel_p4_agilidad", "INT DEFAULT NULL"),
             ("arcotel_p5_tiempo_espera", "INT DEFAULT NULL"),
-            ("arcotel_sugerencia", "TEXT DEFAULT NULL")
+            ("arcotel_sugerencia", "TEXT DEFAULT NULL"),
+            ("routers_antes", "INT DEFAULT NULL"),
+            ("routers_despues", "INT DEFAULT NULL"),
+            ("instalacion_segunda_zona", "TINYINT(1) DEFAULT 0"),
+            ("categoria_router_secundario", "VARCHAR(30) DEFAULT NULL")
         ]
         for col_name, col_type in arcotel_cols:
             cursor.execute(f"SHOW COLUMNS FROM visitas_tecnicas LIKE '{col_name}'")

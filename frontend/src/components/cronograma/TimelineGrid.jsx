@@ -214,22 +214,44 @@ export default function TimelineGrid({
               </div>
             )}
 
-            {/* Conectores de Movilización / Traslado entre visitas */}
-            {travelSegments.map(seg => (
-              <div
-                key={seg.id}
-                className="crono-travel-pill"
-                style={{
-                  left: `calc(${seg.leftPct}% + 2px)`,
-                  width: `calc(${seg.widthPct}% - 4px)`
-                }}
-                title={`🚗 Traslado Estimado: ${seg.durationMin} min\nDe: ${seg.fromSector}\nA: ${seg.toSector}${seg.sameSector ? ' (Mismo sector)' : ''}`}
-              >
-                <span className="crono-travel-content">
-                  🚗 {seg.durationMin}m{seg.widthPct > 6 ? (seg.sameSector ? ' local' : ' ruta') : ''}
-                </span>
-              </div>
-            ))}
+            {/* Conectores divididos entre visitas: Espera/Libre (gris) + En Camino real (ámbar) */}
+            {travelSegments.map(seg => {
+              const isRealRoute = seg.kind === 'route-real';
+              const isWait = seg.kind === 'wait';
+              const segClass = isRealRoute ? 'is-amber' : (isWait ? 'is-wait' : 'is-est');
+              const icon = isWait ? '⏳' : '🚗';
+              const subLabel = isRealRoute
+                ? 'En camino'
+                : isWait
+                  ? 'Espera'
+                  : (seg.sameSector ? 'Local est.' : 'Traslado');
+              const tooltipText = isRealRoute
+                ? `🚗 En camino real: ${seg.durationMin} min (${seg.enRutaStr} → ${seg.llegadaStr})\nVisita: #${seg.contrato}${seg.cliente ? ` - ${seg.cliente}` : ''}\nDe: ${seg.fromSector} → A: ${seg.toSector}`
+                : isWait
+                  ? `⏳ Espera / disponible: ${seg.durationMin} min (${seg.horaStr})\nAntes de salir en camino a ${seg.toSector}`
+                  : `🚗 Traslado / espacio estimado: ${seg.durationMin} min (${seg.horaStr})\nDe: ${seg.fromSector} → A: ${seg.toSector}${seg.sameSector ? ' (Mismo sector)' : ''}`;
+
+              return (
+                <div
+                  key={seg.id}
+                  className={`crono-travel-pill ${segClass}`}
+                  style={{
+                    left: `calc(${seg.leftPct}% + 2px)`,
+                    width: `calc(${seg.widthPct}% - 4px)`
+                  }}
+                  title={tooltipText}
+                >
+                  <div className="crono-travel-content">
+                    <span className="crono-travel-main">
+                      {seg.widthPct >= 2.0 ? `${icon} ${seg.durationMin}m` : (seg.widthPct >= 1.1 ? `${seg.durationMin}m` : icon)}
+                    </span>
+                    {seg.widthPct >= 5.2 && (
+                      <span className="crono-travel-sub">{subLabel}</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
 
             {/* Bloque Movible de Almuerzo (arrastrable como cualquier visita) */}
             {lunchSlot && (

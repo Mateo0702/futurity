@@ -22,6 +22,7 @@ import DescargarApp from './components/DescargarApp';
 import FirmaRemota from './components/FirmaRemota';
 import SeguimientoCliente from './components/SeguimientoCliente';
 import ToastContainer from './components/ToastContainer';
+import { hasTabPermission, getFirstAllowedTab } from './utils/permissions';
 
 function App() {
   const [token, setToken] = useState(null);
@@ -129,6 +130,21 @@ function App() {
           setActiveTab('auditoria-atc');
         }
       }
+      // Refrescar permisos vivos desde backend sin requerir re-login
+      fetch('/api/me/permisos', {
+        headers: { 'Authorization': `Bearer ${savedToken}` }
+      })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (data?.status === 'success' && data.usuario) {
+            setUser(prev => {
+              const merged = { ...(prev || {}), ...data.usuario, user_role: data.usuario.rol, role: data.usuario.rol };
+              try { localStorage.setItem('user', JSON.stringify(merged)); } catch (_) {}
+              return merged;
+            });
+          }
+        })
+        .catch(() => {});
     } else {
       setToken(null);
       setUser(null);
@@ -161,6 +177,20 @@ function App() {
     const newPath = newSearch ? `?${newSearch}` : window.location.pathname;
     window.history.replaceState(null, '', newPath);
   }, [activeTab, initialized]);
+
+  // Redirigir automáticamente si la pestaña activa no está permitida para este usuario
+  useEffect(() => {
+    if (!initialized || !token || !user) return;
+    const roleUp = String(user.rol || user.role || user.user_role || '').toUpperCase();
+    const publicTabs = ['publico-cuadro-mando', 'encuesta-cliente', 'descargar-app', 'firma-remota', 'seguimiento-cliente', 'tecnico-panel'];
+    if (roleUp === 'TECNICO' || publicTabs.includes(activeTab)) return;
+    if (!hasTabPermission(user, activeTab)) {
+      const nextTab = getFirstAllowedTab(user);
+      if (nextTab && nextTab !== activeTab) {
+        setActiveTab(nextTab);
+      }
+    }
+  }, [initialized, token, user, activeTab]);
 
   const handleLoginSuccess = (newToken, newUser) => {
     setToken(newToken);
@@ -269,6 +299,12 @@ function App() {
 
   // Render content depending on activeTab
   const renderTabContent = () => {
+    if (user && !['registro-atencion'].includes(activeTab) && !hasTabPermission(user, activeTab)) {
+      const fallbackTab = getFirstAllowedTab(user);
+      if (fallbackTab && fallbackTab !== activeTab) {
+        return null;
+      }
+    }
     if (activeTab === 'registro-atencion' || activeTab === 'buscar-cliente') {
       return (
         <BuscadorClienteTab

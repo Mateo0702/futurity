@@ -1,9 +1,19 @@
 import os
+import json
 import uuid
 from flask import Blueprint, request, jsonify, session, current_app
 from werkzeug.security import generate_password_hash
 from werkzeug.utils import secure_filename
 from db_config import get_db_connection
+from utils_permisos import (
+    PERMISOS_CATALOGO,
+    ROLE_DEFAULT_PERMISSIONS,
+    get_authenticated_user_with_permissions,
+    has_permission,
+    has_any_permission,
+    resolve_user_permissions,
+    sanitize_permisos_payload,
+)
 
 usuarios_bp = Blueprint('usuarios', __name__)
 
@@ -13,22 +23,14 @@ ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp'}
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
-def check_admin_privileges():
-    """Valida si el usuario actual es administrador."""
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    elif 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'role': session.get('user_role'), 'rol': session.get('user_role')}
-
+def check_admin_privileges(required_perm='usuarios.gestionar_cuentas'):
+    """Valida autenticación y permiso requerido en administración de usuarios/técnicos."""
+    user = get_authenticated_user_with_permissions()
     if not user:
         return False, jsonify({"status": "error", "message": "No autorizado. Inicie sesión."}), 401
-    
-    user_role = user.get('role') or user.get('rol')
-    if user_role not in ['ADMIN', 'ASESOR']:
-        return False, jsonify({"status": "error", "message": "Acceso denegado. Se requieren privilegios de Administrador o Asesor."}), 403
+
+    if not has_permission(user, required_perm):
+        return False, jsonify({"status": "error", "message": "Acceso denegado. No tienes permiso para esta acción."}), 403
     return True, None, None
 
 def save_uploaded_file(file_key, folder):
@@ -53,9 +55,21 @@ def save_uploaded_file(file_key, folder):
 # APIS PARA GESTIÓN DE USUARIOS
 # ==========================================
 
+@usuarios_bp.route('/api/admin/permisos/catalogo', methods=['GET'])
+def get_permisos_catalogo():
+    is_admin, response, status = check_admin_privileges('usuarios.gestionar_cuentas')
+    if not is_admin:
+        return response, status
+    return jsonify({
+        "status": "ok",
+        "catalogo": PERMISOS_CATALOGO,
+        "plantillas": ROLE_DEFAULT_PERMISSIONS
+    })
+
+
 @usuarios_bp.route('/api/admin/usuarios', methods=['GET'])
 def list_usuarios():
-    is_admin, response, status = check_admin_privileges()
+    is_admin, response, status = check_admin_privileges('usuarios.gestionar_cuentas')
     if not is_admin:
         return response, status
 
@@ -66,12 +80,14 @@ def list_usuarios():
     cursor = conn.cursor(dictionary=True)
     try:
         cursor.execute("""
-            SELECT u.id_usuario, u.nombre, u.email, u.rol, u.activo, t.area_trabajo 
+            SELECT u.id_usuario, u.nombre, u.email, u.rol, u.activo, u.permisos_json, t.area_trabajo 
             FROM usuarios_callcenter u 
             LEFT JOIN tecnicos t ON u.nombre = t.nombre 
             ORDER BY u.id_usuario DESC
         """)
         usuarios = cursor.fetchall()
+        for u in usuarios:
+            u['permisos'] = resolve_user_permissions(u.get('rol'), u.get('permisos_json'))
         return jsonify({"status": "ok", "usuarios": usuarios})
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -115,11 +131,13 @@ def create_usuario():
 
         # Crear hash
         pass_hash = generate_password_hash(password, method='scrypt')
+        permisos_norm = sanitize_permisos_payload(data.get('permisos'))
+        permisos_str = json.dumps(permisos_norm, ensure_ascii=False) if (permisos_norm and rol != 'ADMIN') else None
 
         cursor.execute("""
-            INSERT INTO usuarios_callcenter (nombre, email, password_hash, rol, activo, primer_ingreso)
-            VALUES (%s, %s, %s, %s, %s, 1)
-        """, (nombre, email, pass_hash, rol, activo))
+            INSERT INTO usuarios_callcenter (nombre, email, password_hash, rol, activo, primer_ingreso, permisos_json)
+            VALUES (%s, %s, %s, %s, %s, 1, %s)
+        """, (nombre, email, pass_hash, rol, activo, permisos_str))
         conn.commit()
 
         # Vinculación automática: si es TECNICO, asegurar que exista en la tabla tecnicos
@@ -176,19 +194,38 @@ def update_usuario(id_usuario):
         if cursor.fetchone():
             return jsonify({"status": "error", "message": "Ya existe otro usuario con este correo electrónico."}), 400
 
+        update_permisos = 'permisos' in data
+        if update_permisos:
+            permisos_norm = sanitize_permisos_payload(data.get('permisos'))
+            permisos_str = json.dumps(permisos_norm, ensure_ascii=False) if (permisos_norm and rol != 'ADMIN') else None
+
         if password:
             pass_hash = generate_password_hash(password, method='scrypt')
-            cursor.execute("""
-                UPDATE usuarios_callcenter
-                SET nombre = %s, email = %s, password_hash = %s, rol = %s, activo = %s, primer_ingreso = 1
-                WHERE id_usuario = %s
-            """, (nombre, email, pass_hash, rol, activo, id_usuario))
+            if update_permisos:
+                cursor.execute("""
+                    UPDATE usuarios_callcenter
+                    SET nombre = %s, email = %s, password_hash = %s, rol = %s, activo = %s, primer_ingreso = 1, permisos_json = %s
+                    WHERE id_usuario = %s
+                """, (nombre, email, pass_hash, rol, activo, permisos_str, id_usuario))
+            else:
+                cursor.execute("""
+                    UPDATE usuarios_callcenter
+                    SET nombre = %s, email = %s, password_hash = %s, rol = %s, activo = %s, primer_ingreso = 1
+                    WHERE id_usuario = %s
+                """, (nombre, email, pass_hash, rol, activo, id_usuario))
         else:
-            cursor.execute("""
-                UPDATE usuarios_callcenter
-                SET nombre = %s, email = %s, rol = %s, activo = %s
-                WHERE id_usuario = %s
-            """, (nombre, email, rol, activo, id_usuario))
+            if update_permisos:
+                cursor.execute("""
+                    UPDATE usuarios_callcenter
+                    SET nombre = %s, email = %s, rol = %s, activo = %s, permisos_json = %s
+                    WHERE id_usuario = %s
+                """, (nombre, email, rol, activo, permisos_str, id_usuario))
+            else:
+                cursor.execute("""
+                    UPDATE usuarios_callcenter
+                    SET nombre = %s, email = %s, rol = %s, activo = %s
+                    WHERE id_usuario = %s
+                """, (nombre, email, rol, activo, id_usuario))
 
         conn.commit()
 
@@ -297,19 +334,11 @@ def cambiar_password_usuario(id_usuario):
 
 @usuarios_bp.route('/api/admin/tecnicos', methods=['GET'])
 def list_tecnicos():
-    token = request.headers.get('Authorization')
-    user = None
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-    if not user and 'user_id' in session:
-        user = {'id_usuario': session['user_id'], 'rol': session.get('user_role'), 'role': session.get('user_role')}
-
+    user = get_authenticated_user_with_permissions()
     if not user:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
 
-    user_role = user.get('role') or user.get('rol')
-    if user_role not in ['ADMIN', 'ASESOR', 'CALIDAD', 'BODEGA']:
+    if not has_any_permission(user, ['usuarios.gestionar_tecnicos', 'usuarios.recordatorios', 'visitas', 'registro', 'asignacion-busetas']):
         return jsonify({"status": "error", "message": "No tienes privilegios para ver la lista de técnicos."}), 403
 
     conn = get_db_connection()
@@ -334,7 +363,7 @@ def list_tecnicos():
 
 @usuarios_bp.route('/api/admin/tecnicos', methods=['POST'])
 def create_tecnico():
-    is_admin, response, status = check_admin_privileges()
+    is_admin, response, status = check_admin_privileges('usuarios.gestionar_tecnicos')
     if not is_admin:
         return response, status
 
@@ -378,7 +407,7 @@ def create_tecnico():
 
 @usuarios_bp.route('/api/admin/tecnicos/<int:id_tecnico>', methods=['POST'])  # POST para soportar multipart file uploads en edición
 def update_tecnico(id_tecnico):
-    is_admin, response, status = check_admin_privileges()
+    is_admin, response, status = check_admin_privileges('usuarios.gestionar_tecnicos')
     if not is_admin:
         return response, status
 
@@ -438,7 +467,7 @@ def update_tecnico(id_tecnico):
 
 @usuarios_bp.route('/api/admin/tecnicos/<int:id_tecnico>/toggle', methods=['POST'])
 def toggle_tecnico(id_tecnico):
-    is_admin, response, status = check_admin_privileges()
+    is_admin, response, status = check_admin_privileges('usuarios.gestionar_tecnicos')
     if not is_admin:
         return response, status
 

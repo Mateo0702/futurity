@@ -2,10 +2,13 @@ import React, { useState, useEffect } from 'react';
 import CronogramaTimeline from './cronograma/CronogramaTimeline';
 import HorarioSelector from './HorarioSelector';
 import ReagendarPanel from './ReagendarPanel';
+import { hasActionPermission } from '../utils/permissions';
+import { formatDireccionConCoords, stripCoordsFromDireccion } from '../utils/coordenadas';
 
 function VisitasTab({ token, user, activeAreaProp }) {
   const isCalidadUser = (user?.rol === 'CALIDAD' || user?.role === 'CALIDAD');
-  const isBodegaUser = (user?.rol === 'BODEGA' || user?.role === 'BODEGA' || user?.user_role === 'BODEGA');
+  const isBodegaRole = (user?.rol === 'BODEGA' || user?.role === 'BODEGA' || user?.user_role === 'BODEGA');
+  const isBodegaUser = !hasActionPermission(user, 'visitas.gestionar');
 
   const getTodayLocal = (d = new Date()) => {
     const year = d.getFullYear();
@@ -63,9 +66,12 @@ function VisitasTab({ token, user, activeAreaProp }) {
   });
 
   // Action states for inline forms & edit modal
-  const [activeActionForm, setActiveActionForm] = useState({}); // { [idVisita]: 'reagendar' | 'reasignar' | 'cancelar' | null }
+  const [activeActionForm, setActiveActionForm] = useState({}); // { [idVisita]: 'reagendar' | 'reasignar' | 'cancelar' | 'cierre_admin' | null }
   const [formReasignar, setFormReasignar] = useState({}); // { [id]: { tecnico: '', apoyo: '' } }
   const [formCancelar, setFormCancelar] = useState({}); // { [id]: { motivo: '', estado: 'CANCELADA' } }
+  const [formResolverAtascada, setFormResolverAtascada] = useState({}); // { [id]: { min_ruta: 15, min_trabajo: 30, solucion_tecnico: '', observacion_tecnico: '' } }
+  const [solucionesCatalogo, setSolucionesCatalogo] = useState([]);
+  const [resolvingAtascadaId, setResolvingAtascadaId] = useState(null);
   const [copiedPhoneId, setCopiedPhoneId] = useState(null);
 
   const handleCopyPhone = (id, phone) => {
@@ -157,7 +163,23 @@ function VisitasTab({ token, user, activeAreaProp }) {
         console.error("Error fetching tecnicos:", e);
       }
     };
-    if (token) fetchTecnicos();
+    const fetchSolucionesCatalogo = async () => {
+      try {
+        const res = await fetch('/api/visitas/soluciones_catalogo', {
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+        const data = await res.json();
+        if (data.status === 'success' && Array.isArray(data.soluciones)) {
+          setSolucionesCatalogo(data.soluciones);
+        }
+      } catch (e) {
+        console.error("Error fetching soluciones catalogo:", e);
+      }
+    };
+    if (token) {
+      fetchTecnicos();
+      fetchSolucionesCatalogo();
+    }
   }, [token]);
 
   const abrirModalCambioFO = (v) => {
@@ -171,7 +193,7 @@ function VisitasTab({ token, user, activeAreaProp }) {
       contrato: v.contrato,
       cliente: v.cliente,
       sector: v.sector,
-      direccion: v.direccion,
+      direccion: formatDireccionConCoords(v.direccion, v.latitud, v.longitud),
       telefonos: v.telefonos,
       empresa: v.empresa || 'SERVICABLE',
       servicio: v.servicio || 'INTERNET_GPON',
@@ -284,6 +306,57 @@ function VisitasTab({ token, user, activeAreaProp }) {
     }
   };
 
+  const handleResolverAtascada = async (idVisita, accion) => {
+    const form = formResolverAtascada[idVisita] || {};
+    if (accion === 'REGRESAR_PENDIENTE') {
+      if (!window.confirm("¿Desbloquear esta visita y devolverla a estado PENDIENTE? Se limpiarán las horas de traslado/inicio registradas.")) {
+        return;
+      }
+    } else if (accion === 'CIERRE_ADMIN') {
+      if (!form.solucion_tecnico) {
+        alert("Por favor selecciona una solución técnica.");
+        return;
+      }
+      if (!window.confirm(`¿Confirmar cierre administrativo con ${form.min_ruta ?? 15} min de traslado y ${form.min_trabajo ?? 30} min de trabajo?`)) {
+        return;
+      }
+    }
+
+    setResolvingAtascadaId(idVisita);
+    try {
+      const payload = accion === 'REGRESAR_PENDIENTE'
+        ? { accion }
+        : {
+            accion,
+            min_ruta: form.min_ruta ?? 15,
+            min_trabajo: form.min_trabajo ?? 30,
+            solucion_tecnico: form.solucion_tecnico || '',
+            observacion_tecnico: form.observacion_tecnico || ''
+          };
+      const res = await fetch(`/api/visitas/${idVisita}/resolver_atascada`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify(payload)
+      });
+      const resData = await res.json();
+      if (resData.status === 'success') {
+        alert(resData.message || "¡Visita actualizada!");
+        setActiveActionForm(prev => ({ ...prev, [idVisita]: null }));
+        fetchVisitas();
+      } else {
+        alert("Error: " + (resData.message || 'No se pudo procesar la solicitud.'));
+      }
+    } catch (e) {
+      console.error(e);
+      alert("Error de conexión.");
+    } finally {
+      setResolvingAtascadaId(null);
+    }
+  };
+
   const abrirModalEditar = (v) => {
     let fecha = '';
     if (v.fecha_programada) {
@@ -296,7 +369,7 @@ function VisitasTab({ token, user, activeAreaProp }) {
       contrato: v.contrato || '',
       telefonos: v.telefonos || '',
       sector: v.sector || '',
-      direccion: v.direccion || '',
+      direccion: formatDireccionConCoords(v.direccion, v.latitud, v.longitud) || '',
       latitud: v.latitud || '',
       longitud: v.longitud || '',
       fechaProgramada: fecha,
@@ -331,7 +404,9 @@ function VisitasTab({ token, user, activeAreaProp }) {
           contrato: modalEditar.contrato,
           telefonos: modalEditar.telefonos,
           sector: modalEditar.sector,
-          direccion: modalEditar.direccion,
+          direccion: (String(modalEditar.latitud || '').trim() && String(modalEditar.longitud || '').trim())
+            ? formatDireccionConCoords(modalEditar.direccion, modalEditar.latitud, modalEditar.longitud)
+            : modalEditar.direccion,
           latitud: modalEditar.latitud,
           longitud: modalEditar.longitud,
           fecha_programada: modalEditar.fechaProgramada,
@@ -471,13 +546,13 @@ function VisitasTab({ token, user, activeAreaProp }) {
                 alignItems: 'center',
                 gap: '6px'
               }}>
-                <i className="fa-solid fa-eye"></i> Bodega (Solo Consulta)
+                <i className="fa-solid fa-eye"></i> {isBodegaRole ? 'Bodega (Solo Consulta)' : 'Solo Consulta'}
               </span>
             )}
           </div>
           <p style={{ marginTop: '4px', color: 'var(--sidebar-text)', fontSize: '0.9rem', fontWeight: 500 }}>
             {isBodegaUser
-              ? 'Monitoreo de visitas e instalaciones del día para control de materiales y equipos despachados.'
+              ? 'Monitoreo de visitas e instalaciones del día en modo lectura (sin permisos de edición/gestión).'
               : 'Monitoreo operativo de visitas, cuadrillas, rutas geográficas y estados en tiempo real.'}
           </p>
         </div>
@@ -1106,14 +1181,22 @@ function VisitasTab({ token, user, activeAreaProp }) {
                                 } else if (v.estado === 'EN_RUTA' && v.hora_en_ruta) {
                                   const enRuta = parseDate(v.hora_en_ruta);
                                   const diffMin = Math.max(0, Math.floor((new Date() - enRuta) / 60000));
-                                  return <div>🚚 Traslado: {diffMin} min...</div>;
+                                  const esOtroDia = v.fecha_programada && String(v.fecha_programada).slice(0, 10) < getTodayLocal();
+                                  return (
+                                    <div style={esOtroDia ? { color: '#dc2626', fontWeight: 800 } : undefined}>
+                                      {esOtroDia ? `⚠️ Atascada (${String(v.fecha_programada).slice(0, 10)}) · ` : '🚚 Traslado: '}{diffMin} min...
+                                    </div>
+                                  );
                                 } else if (v.estado === 'EN_PROGRESO' && v.hora_inicio_visita) {
                                   const inicio = parseDate(v.hora_inicio_visita);
                                   const diffMin = Math.max(0, Math.floor((new Date() - inicio) / 60000));
+                                  const esOtroDia = v.fecha_programada && String(v.fecha_programada).slice(0, 10) < getTodayLocal();
                                   return (
                                     <>
                                       {v.hora_en_ruta && <div>🚚 En ruta: {v.hora_en_ruta.substring(11, 16)}</div>}
-                                      <div>📍 Trabajo: {diffMin} min...</div>
+                                      <div style={esOtroDia ? { color: '#dc2626', fontWeight: 800 } : undefined}>
+                                        {esOtroDia ? `⚠️ Atascada (${String(v.fecha_programada).slice(0, 10)}) · ` : '📍 Trabajo: '}{diffMin} min...
+                                      </div>
                                     </>
                                   );
                                 } else if (v.estado === 'PENDIENTE') {
@@ -1178,7 +1261,7 @@ function VisitasTab({ token, user, activeAreaProp }) {
                                       </button>
                                     )}
                                   </div>
-                                  <div><strong>📍 Dirección:</strong> {v.direccion || '-'}</div>
+                                  <div><strong>📍 Dirección:</strong> {formatDireccionConCoords(v.direccion, v.latitud, v.longitud) || '-'}</div>
                                   <div><strong>⏰ Horario Cliente:</strong> {v.preferencia_horaria || 'Flexible'}</div>
 
                                   {/* Bloque Comercial (Pago Mensual, Antigüedad, Serie) */}
@@ -1393,8 +1476,8 @@ function VisitasTab({ token, user, activeAreaProp }) {
                                     </div>
                                   )}
 
-                                  {/* Botones de Acción (Editar, Reagendar, Reasignar, Cancelar) - Oculto para Bodega */}
-                                  {!isBodegaUser && (v.estado === 'PENDIENTE' || v.estado === 'REAGENDADA' || v.estado === 'EN_RUTA') && (
+                                  {/* Botones de Acción (Editar, Reagendar, Reasignar, Cancelar, Desbloquear/Cierre Admin) - Oculto para Bodega */}
+                                  {!isBodegaUser && ['PENDIENTE', 'REAGENDADA', 'EN_RUTA', 'EN_PROGRESO', 'EN_SITIO'].includes(v.estado) && (
                                     <div style={{ marginTop: '20px', borderTop: '1px solid var(--border-color)', paddingTop: '15px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
 
                                       {/* Botones de Selección */}
@@ -1407,6 +1490,41 @@ function VisitasTab({ token, user, activeAreaProp }) {
                                           >
                                             <i className="fa-solid fa-pen-to-square"></i> Editar Visita
                                           </button>
+                                        )}
+
+                                        {['EN_RUTA', 'EN_PROGRESO', 'EN_SITIO'].includes(v.estado) && (
+                                          <>
+                                            <button
+                                              type="button"
+                                              disabled={resolvingAtascadaId === v.id_visita}
+                                              onClick={() => handleResolverAtascada(v.id_visita, 'REGRESAR_PENDIENTE')}
+                                              style={{ background: '#0284c7', color: 'white', border: 'none', padding: '8px 14px', borderRadius: '8px', fontSize: '0.82rem', fontWeight: 'bold', cursor: 'pointer', opacity: resolvingAtascadaId === v.id_visita ? 0.6 : 1 }}
+                                            >
+                                              🔓 Devolver a Pendiente
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={resolvingAtascadaId === v.id_visita}
+                                              onClick={() => {
+                                                setFormResolverAtascada(prev => ({
+                                                  ...prev,
+                                                  [v.id_visita]: prev[v.id_visita] || {
+                                                    min_ruta: 15,
+                                                    min_trabajo: 30,
+                                                    solucion_tecnico: solucionesCatalogo[0] || 'SOLUCIÓN PARCIAL',
+                                                    observacion_tecnico: ''
+                                                  }
+                                                }));
+                                                setActiveActionForm(prev => ({
+                                                  ...prev,
+                                                  [v.id_visita]: activeActionForm[v.id_visita] === 'cierre_admin' ? null : 'cierre_admin'
+                                                }));
+                                              }}
+                                              style={{ background: '#059669', color: 'white', border: 'none', padding: '8px 14px', borderRadius: '8px', fontSize: '0.82rem', fontWeight: 'bold', cursor: 'pointer' }}
+                                            >
+                                              ✅ Cierre Admin.
+                                            </button>
+                                          </>
                                         )}
 
                                         {(v.estado === 'PENDIENTE' || v.estado === 'REAGENDADA') && (
@@ -1550,6 +1668,80 @@ function VisitasTab({ token, user, activeAreaProp }) {
                                               style={{ background: '#b91c1c', color: 'white', border: 'none', padding: '6px 12px', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}
                                             >
                                               Confirmar Cierre de Visita
+                                            </button>
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      {/* Formulario Cierre Administrativo (Visitas Atascadas) */}
+                                      {activeActionForm[v.id_visita] === 'cierre_admin' && (
+                                        <div style={{ background: 'rgba(5, 150, 105, 0.06)', border: '1px solid #6ee7b7', padding: '15px', borderRadius: '12px', marginTop: '10px' }}>
+                                          <div style={{ fontWeight: 'bold', color: '#047857', marginBottom: '10px', fontSize: '0.88rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                            <span>✅ Cierre Administrativo (Visita Atascada · Sin Firma/Fotos)</span>
+                                            <button
+                                              type="button"
+                                              onClick={() => setActiveActionForm(prev => ({ ...prev, [v.id_visita]: null }))}
+                                              style={{ background: 'transparent', border: 'none', color: '#047857', cursor: 'pointer', fontSize: '1rem' }}
+                                            >
+                                              &times;
+                                            </button>
+                                          </div>
+                                          <div style={{ display: 'grid', gridTemplateColumns: '110px 110px 1fr', gap: '12px', marginBottom: '12px' }}>
+                                            <div>
+                                              <label style={{ fontSize: '0.78rem', fontWeight: 'bold', display: 'block', marginBottom: '5px', color: 'var(--text-main)' }}>Min. en Camino:</label>
+                                              <input
+                                                type="number"
+                                                min="0"
+                                                style={{ width: '100%', padding: '6px', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'var(--bg-color)', color: 'var(--text-main)', boxSizing: 'border-box' }}
+                                                value={formResolverAtascada[v.id_visita]?.min_ruta ?? 15}
+                                                onChange={e => setFormResolverAtascada(prev => ({ ...prev, [v.id_visita]: { ...(prev[v.id_visita] || {}), min_ruta: e.target.value } }))}
+                                              />
+                                            </div>
+                                            <div>
+                                              <label style={{ fontSize: '0.78rem', fontWeight: 'bold', display: 'block', marginBottom: '5px', color: 'var(--text-main)' }}>Min. Trabajo:</label>
+                                              <input
+                                                type="number"
+                                                min="0"
+                                                style={{ width: '100%', padding: '6px', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'var(--bg-color)', color: 'var(--text-main)', boxSizing: 'border-box' }}
+                                                value={formResolverAtascada[v.id_visita]?.min_trabajo ?? 30}
+                                                onChange={e => setFormResolverAtascada(prev => ({ ...prev, [v.id_visita]: { ...(prev[v.id_visita] || {}), min_trabajo: e.target.value } }))}
+                                              />
+                                            </div>
+                                            <div>
+                                              <label style={{ fontSize: '0.78rem', fontWeight: 'bold', display: 'block', marginBottom: '5px', color: 'var(--text-main)' }}>Solución Técnica:</label>
+                                              <select
+                                                style={{ width: '100%', padding: '6px', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'var(--bg-color)', color: 'var(--text-main)' }}
+                                                value={formResolverAtascada[v.id_visita]?.solucion_tecnico || ''}
+                                                onChange={e => setFormResolverAtascada(prev => ({ ...prev, [v.id_visita]: { ...(prev[v.id_visita] || {}), solucion_tecnico: e.target.value } }))}
+                                              >
+                                                <option value="">-- Selecciona Solución --</option>
+                                                {(solucionesCatalogo.length > 0
+                                                  ? solucionesCatalogo
+                                                  : ['SOLUCIÓN PARCIAL', 'CAMBIO DE FO', 'RECONFIGURACIÓN DE EQUIPO', 'CAMBIO DE CONECTOR', 'SIN NOVEDAD']
+                                                ).map(sol => (
+                                                  <option key={sol} value={sol}>{sol}</option>
+                                                ))}
+                                              </select>
+                                            </div>
+                                          </div>
+                                          <div style={{ marginBottom: '12px' }}>
+                                            <label style={{ fontSize: '0.78rem', fontWeight: 'bold', display: 'block', marginBottom: '5px', color: 'var(--text-main)' }}>Observación / Comentario:</label>
+                                            <input
+                                              type="text"
+                                              placeholder="Ej: Técnico olvidó cerrar la visita al retirarse del domicilio."
+                                              style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'var(--bg-color)', color: 'var(--text-main)', boxSizing: 'border-box' }}
+                                              value={formResolverAtascada[v.id_visita]?.observacion_tecnico || ''}
+                                              onChange={e => setFormResolverAtascada(prev => ({ ...prev, [v.id_visita]: { ...(prev[v.id_visita] || {}), observacion_tecnico: e.target.value } }))}
+                                            />
+                                          </div>
+                                          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                                            <button
+                                              type="button"
+                                              disabled={resolvingAtascadaId === v.id_visita}
+                                              onClick={() => handleResolverAtascada(v.id_visita, 'CIERRE_ADMIN')}
+                                              style={{ background: '#047857', color: 'white', border: 'none', padding: '7px 14px', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', opacity: resolvingAtascadaId === v.id_visita ? 0.6 : 1 }}
+                                            >
+                                              {resolvingAtascadaId === v.id_visita ? 'Guardando...' : 'Confirmar Cierre Administrativo'}
                                             </button>
                                           </div>
                                         </div>
@@ -1748,7 +1940,16 @@ function VisitasTab({ token, user, activeAreaProp }) {
                   <input
                     type="text"
                     value={modalEditar.latitud}
-                    onChange={e => setModalEditar(prev => ({ ...prev, latitud: e.target.value }))}
+                    onChange={e => {
+                      const newLat = e.target.value;
+                      setModalEditar(prev => ({
+                        ...prev,
+                        latitud: newLat,
+                        direccion: newLat.trim() && String(prev.longitud || '').trim()
+                          ? formatDireccionConCoords(prev.direccion, newLat.trim(), String(prev.longitud).trim())
+                          : stripCoordsFromDireccion(prev.direccion)
+                      }));
+                    }}
                     style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-color)', color: 'var(--text-main)', boxSizing: 'border-box' }}
                   />
                 </div>
@@ -1757,7 +1958,16 @@ function VisitasTab({ token, user, activeAreaProp }) {
                   <input
                     type="text"
                     value={modalEditar.longitud}
-                    onChange={e => setModalEditar(prev => ({ ...prev, longitud: e.target.value }))}
+                    onChange={e => {
+                      const newLon = e.target.value;
+                      setModalEditar(prev => ({
+                        ...prev,
+                        longitud: newLon,
+                        direccion: String(prev.latitud || '').trim() && newLon.trim()
+                          ? formatDireccionConCoords(prev.direccion, String(prev.latitud).trim(), newLon.trim())
+                          : stripCoordsFromDireccion(prev.direccion)
+                      }));
+                    }}
                     style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-color)', color: 'var(--text-main)', boxSizing: 'border-box' }}
                   />
                 </div>

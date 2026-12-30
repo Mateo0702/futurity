@@ -191,8 +191,8 @@ export function computeVisitTimes(v, startHour = 7, endHour = 21, options = {}) 
       : adjustedByLive
         ? `● ${formatMinutesToTime(startMin)} - ${formatMinutesToTime(calculatedEndMin)}`
         : (v._esApoyo && inicioApoyoMin
-            ? `${formatMinutesToTime(startMin)} - ${formatMinutesToTime(calculatedEndMin)} (Apoyo)`
-            : (v.preferencia_horaria || `${formatMinutesToTime(startMin)} - ${formatMinutesToTime(calculatedEndMin)}`))
+          ? `${formatMinutesToTime(startMin)} - ${formatMinutesToTime(calculatedEndMin)} (Apoyo)`
+          : (v.preferencia_horaria || `${formatMinutesToTime(startMin)} - ${formatMinutesToTime(calculatedEndMin)}`))
   };
 }
 
@@ -311,7 +311,7 @@ export function computeTechLanes(visitas = [], startHour = 7, endHour = 21, cust
     }
   });
 
-  const routeSegmentsMin = travelSegments.reduce((acc, seg) => acc + (seg.durationMin || 0), 0);
+  const routeSegmentsMin = travelSegments.reduce((acc, seg) => acc + (seg.kind === 'wait' ? 0 : (seg.durationMin || 0)), 0);
 
   return {
     visitasConLayout,
@@ -409,10 +409,150 @@ export function computeLunchSlot(visitas = [], startHour = 7, endHour = 21, cust
 }
 
 /**
- * Detecta espacios entre visitas consecutivas para mostrar tiempos de traslado (🚗 X min)
+ * Obtiene el rango real [rStart, rEnd] desde que el técnico presiona "En camino" (hora_en_ruta)
+ * hasta que inicia la visita en sitio (hora_inicio_visita o ahora si sigue EN_RUTA).
+ */
+function resolveRealRouteInterval(v, startHour, endHour, options = {}) {
+  if (!v || v._esApoyo) return null;
+  const enRutaMin = parseRealTimeToMinutes(v.hora_en_ruta);
+  if (enRutaMin === null) return null;
+
+  const { isToday = false, nowMin = null } = options || {};
+  const realIniMin = parseRealTimeToMinutes(v.hora_inicio_visita);
+  const estadoUpper = (v.estado || '').toUpperCase();
+  const minBound = startHour * 60;
+  const maxBound = endHour * 60;
+
+  let routeEnd = null;
+  if (realIniMin !== null && realIniMin > enRutaMin) {
+    routeEnd = Math.min(v.startMin ?? realIniMin, realIniMin);
+  } else if (estadoUpper === 'EN_RUTA') {
+    const liveEnd = (isToday && nowMin !== null) ? nowMin : (v.startMin ?? enRutaMin);
+    routeEnd = Math.min(v.startMin ?? liveEnd, Math.max(enRutaMin + 2, liveEnd));
+  }
+  if (routeEnd === null) return null;
+
+  const rStart = Math.max(minBound, enRutaMin);
+  const rEnd = Math.min(maxBound, routeEnd);
+  if (rEnd - rStart < 2) return null;
+
+  return { rStart, rEnd, isLive: estadoUpper === 'EN_RUTA' && realIniMin === null };
+}
+
+function buildSegmentObj({ id, kind, startMin, endMin, startHour, totalMinutes, fromSector, toSector, sameSector = false, visitaTarget = null }) {
+  const dur = Math.max(1, endMin - startMin);
+  return {
+    id,
+    kind, // 'wait' | 'route-real' | 'route-est'
+    startMin,
+    endMin,
+    durationMin: dur,
+    leftPct: ((startMin - startHour * 60) / totalMinutes) * 100,
+    widthPct: (dur / totalMinutes) * 100,
+    fromSector: fromSector || 'S/S',
+    toSector: toSector || 'S/S',
+    sameSector,
+    isShort: dur < 25,
+    horaStr: `${formatMinutesToTime(startMin)} - ${formatMinutesToTime(endMin)}`,
+    enRutaStr: formatMinutesToTime(startMin),
+    llegadaStr: formatMinutesToTime(endMin),
+    contrato: visitaTarget ? (visitaTarget.contrato || visitaTarget.id_visita) : '',
+    cliente: visitaTarget ? (visitaTarget.cliente || '') : ''
+  };
+}
+
+function appendIntervalSegments(segments, {
+  baseId,
+  gapStart,
+  gapEnd,
+  fromSector,
+  toSector,
+  targetVisit = null,
+  startHour,
+  endHour,
+  totalMinutes,
+  options,
+  minEstGap = 10
+}) {
+  if (gapEnd <= gapStart) return;
+  const sameSector = Boolean(
+    fromSector && toSector && fromSector.trim().toLowerCase() === toSector.trim().toLowerCase()
+  );
+
+  const realRoute = resolveRealRouteInterval(targetVisit, startHour, endHour, options);
+  if (realRoute) {
+    const rStart = Math.max(gapStart, realRoute.rStart);
+    const rEnd = Math.min(gapEnd, realRoute.rEnd);
+
+    if (rEnd - rStart >= 2) {
+      if (rStart - gapStart >= 5) {
+        segments.push(buildSegmentObj({
+          id: `${baseId}-wait`,
+          kind: 'wait',
+          startMin: gapStart,
+          endMin: rStart,
+          startHour,
+          totalMinutes,
+          fromSector,
+          toSector,
+          sameSector,
+          visitaTarget: targetVisit
+        }));
+      }
+
+      segments.push(buildSegmentObj({
+        id: `${baseId}-real`,
+        kind: 'route-real',
+        startMin: rStart,
+        endMin: rEnd,
+        startHour,
+        totalMinutes,
+        fromSector,
+        toSector,
+        sameSector,
+        visitaTarget: targetVisit
+      }));
+
+      if (realRoute.isLive && gapEnd - rEnd >= 5) {
+        segments.push(buildSegmentObj({
+          id: `${baseId}-tail`,
+          kind: 'wait',
+          startMin: rEnd,
+          endMin: gapEnd,
+          startHour,
+          totalMinutes,
+          fromSector,
+          toSector,
+          sameSector,
+          visitaTarget: targetVisit
+        }));
+      }
+      return;
+    }
+  }
+
+  if (gapEnd - gapStart >= minEstGap) {
+    segments.push(buildSegmentObj({
+      id: baseId,
+      kind: 'route-est',
+      startMin: gapStart,
+      endMin: gapEnd,
+      startHour,
+      totalMinutes,
+      fromSector,
+      toSector,
+      sameSector,
+      visitaTarget: targetVisit
+    }));
+  }
+}
+
+/**
+ * Detecta espacios entre visitas consecutivas y los divide en Espera (gris) y En Camino real (ámbar)
+ * usando hora_en_ruta -> hora_inicio_visita cuando esté disponible.
  */
 export function computeTravelSegments(visitas = [], lunchSlot = null, startHour = 7, endHour = 21, options = {}) {
-  if (!visitas || visitas.length < 2) return [];
+  if (!visitas || visitas.length === 0) return [];
 
   const totalMinutes = (endHour - startHour) * 60;
   const sorted = [...visitas]
@@ -425,73 +565,83 @@ export function computeTravelSegments(visitas = [], lunchSlot = null, startHour 
 
   const segments = [];
 
+  // 0. Tramo "En camino" previo a la primera visita del día (si presionó En camino antes de iniciar)
+  const firstVisit = sorted[0];
+  const firstRoute = resolveRealRouteInterval(firstVisit, startHour, endHour, options);
+  if (firstRoute) {
+    let rStart = firstRoute.rStart;
+    const rEnd = Math.min(firstVisit.startMin, firstRoute.rEnd);
+    if (lunchSlot && lunchSlot.endMin > rStart && lunchSlot.startMin < rEnd) {
+      if (lunchSlot.endMin < rEnd) rStart = Math.max(rStart, lunchSlot.endMin);
+    }
+    if (rEnd - rStart >= 2) {
+      segments.push(buildSegmentObj({
+        id: `travel-first-${firstVisit.id_visita}-real`,
+        kind: 'route-real',
+        startMin: rStart,
+        endMin: rEnd,
+        startHour,
+        totalMinutes,
+        fromSector: 'Inicio jornada',
+        toSector: firstVisit.sector || 'S/S',
+        sameSector: false,
+        visitaTarget: firstVisit
+      }));
+    }
+  }
+
   for (let i = 0; i < sorted.length - 1; i++) {
     const curr = sorted[i];
     const next = sorted[i + 1];
 
-    let gapStart = curr.endMin;
-    let gapEnd = next.startMin;
+    const gapStart = curr.endMin;
+    const gapEnd = next.startMin;
 
     if (gapEnd <= gapStart) continue; // No hay espacio libre (o están solapadas)
 
     // Si el almuerzo cae en medio de este hueco
     if (lunchSlot && lunchSlot.startMin >= gapStart && lunchSlot.endMin <= gapEnd) {
       if (lunchSlot.startMin - gapStart >= 12) {
-        const dur = lunchSlot.startMin - gapStart;
-        const leftPct = ((gapStart - startHour * 60) / totalMinutes) * 100;
-        const widthPct = (dur / totalMinutes) * 100;
-        segments.push({
+        segments.push(buildSegmentObj({
           id: `travel-${curr.id_visita}-pre-lunch`,
+          kind: 'route-est',
           startMin: gapStart,
           endMin: lunchSlot.startMin,
-          durationMin: dur,
-          leftPct,
-          widthPct,
-          fromSector: curr.sector || '',
-          toSector: 'Almuerzo',
-          isShort: dur < 25
-        });
+          startHour,
+          totalMinutes,
+          fromSector: curr.sector || 'S/S',
+          toSector: 'Almuerzo'
+        }));
       }
-      if (gapEnd - lunchSlot.endMin >= 10) {
-        const dur = gapEnd - lunchSlot.endMin;
-        const leftPct = ((lunchSlot.endMin - startHour * 60) / totalMinutes) * 100;
-        const widthPct = (dur / totalMinutes) * 100;
-        segments.push({
-          id: `travel-post-lunch-${next.id_visita}`,
-          startMin: lunchSlot.endMin,
-          endMin: gapEnd,
-          durationMin: dur,
-          leftPct,
-          widthPct,
-          fromSector: 'Almuerzo',
-          toSector: next.sector || '',
-          isShort: dur < 25
-        });
-      }
+      appendIntervalSegments(segments, {
+        baseId: `travel-post-lunch-${next.id_visita}`,
+        gapStart: lunchSlot.endMin,
+        gapEnd,
+        fromSector: 'Almuerzo',
+        toSector: next.sector || 'S/S',
+        targetVisit: next,
+        startHour,
+        endHour,
+        totalMinutes,
+        options,
+        minEstGap: 10
+      });
       continue;
     }
 
-    const gapMin = gapEnd - gapStart;
-    if (gapMin >= 10) {
-      const leftPct = ((gapStart - startHour * 60) / totalMinutes) * 100;
-      const widthPct = (gapMin / totalMinutes) * 100;
-
-      const sameSector = curr.sector && next.sector && 
-        curr.sector.trim().toLowerCase() === next.sector.trim().toLowerCase();
-
-      segments.push({
-        id: `travel-${curr.id_visita}-${next.id_visita}`,
-        startMin: gapStart,
-        endMin: gapEnd,
-        durationMin: gapMin,
-        leftPct,
-        widthPct,
-        fromSector: curr.sector || 'S/S',
-        toSector: next.sector || 'S/S',
-        sameSector,
-        isShort: gapMin < 25
-      });
-    }
+    appendIntervalSegments(segments, {
+      baseId: `travel-${curr.id_visita}-${next.id_visita}`,
+      gapStart,
+      gapEnd,
+      fromSector: curr.sector || 'S/S',
+      toSector: next.sector || 'S/S',
+      targetVisit: next,
+      startHour,
+      endHour,
+      totalMinutes,
+      options,
+      minEstGap: 10
+    });
   }
 
   return segments;

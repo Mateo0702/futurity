@@ -16,7 +16,6 @@ CATALOGO_ROUTERS_OFICIAL = [
     "Router TPLink Archer AX10",
     "Router TPLink Archer AX12",
     "Router TPLink Archer AX53",
-    "TPLINK WIFI 6",
     
     # Modelos Wi-Fi AC / Doble Banda
     "Router TPLink Archer C50",
@@ -209,9 +208,9 @@ def normalizar_modelo_router(nombre):
     if 'MIKROTIK' in u or 'ROUTERBOARD' in u:
         return 'Router Mikrotik'
 
-    # TPLINK WIFI 6
+    # TPLINK WIFI 6 -> unificado a Router TPLink EX511
     if 'TPLINK' in u and 'WIFI 6' in u:
-        return 'TPLINK WIFI 6'
+        return 'Router TPLink EX511'
 
     # Repetidores / Extensores
     if any(k in u for k in ['REPETIDOR', 'EXTENSOR', 'WA850RE', 'WA855RE', 'WA830RE', 'RE200', 'RE205', 'XIAOMI REPEATER']):
@@ -286,4 +285,113 @@ def normalizar_modelo_ont(nombre):
             return oficial
 
     return s
+
+
+def es_placeholder_equipo(valor):
+    u = str(valor or "").strip().upper()
+    return not u or u in (
+        "NO", "N/A", "NA", "NINGUNO", "NINGUNA", "-", "SIN DATOS", "NO ASIGNADA",
+        "SIN INFO", "N/D", "NONE", "NULL", "NO INSTALADO", "POR INSTALAR", "AUDITAR", "SWITCH"
+    )
+
+
+def resolver_equipo_principal(router_principal, modelo_ont=""):
+    """
+    Obtiene el modelo canónico del equipo principal para analítica de red.
+    Si router_principal está vacío o dice 'WIFI ONT', intenta resolver con modelo_ont.
+    """
+    r_norm = normalizar_modelo_router(router_principal)
+    ont_norm = normalizar_modelo_ont(modelo_ont)
+
+    if not r_norm or r_norm == "WIFI ONT":
+        if ont_norm == "XX530v":
+            return "ONT TPLink EXX530v"
+        if ont_norm == "XX231v":
+            return "ONT TPLink EXX231v"
+        if ont_norm:
+            return f"ONT {ont_norm}"
+        if r_norm == "WIFI ONT":
+            return "WIFI ONT"
+        return "SIN REGISTRO"
+
+    return r_norm
+
+
+def abreviar_modelo_router(nombre):
+    """
+    Acorta el nombre canónico para etiquetas limpias en gráficas y en el reporte diario
+    (ej: 'Router TPLink EX511' -> 'EX511', 'Router Huawei AX3' -> 'AX3').
+    """
+    s = str(nombre or "").strip()
+    if not s or s == "SIN REGISTRO":
+        return s or "Sin registro"
+
+    u = s.upper()
+    if "EXX530" in u or "XX530" in u:
+        return "XX530v"
+    if "EXX231" in u or "XX231" in u:
+        return "XX231v"
+    if "EX511" in u:
+        return "EX511"
+    if "AX3S" in u:
+        return "AX3S"
+    if "AX3" in u:
+        return "AX3"
+    if "AX2" in u:
+        return "AX2"
+
+    # Quitar prefijos largos comunes conservando fabricante/modelo
+    for pref in ("Router TPLink ", "Router Huawei ", "Router Mercusys ", "Router ", "ONT TPLink "):
+        if s.startswith(pref):
+            return s[len(pref):].strip()
+    return s
+
+
+def construir_combinacion_mesh(router_principal, modelo_ont, router_secundario, cantidad_routers=2, tipo_mesh=""):
+    """
+    Construye una etiqueta simétrica y legible para instalaciones con 2+ equipos.
+    Ej: '2x EX511', '2x AX3', 'XX530v + EX511'.
+    """
+    p_canon = resolver_equipo_principal(router_principal, modelo_ont)
+    p_short = abreviar_modelo_router(p_canon)
+
+    rs_raw = "" if es_placeholder_equipo(router_secundario) else str(router_secundario).strip()
+    sec_canon = normalizar_modelo_router(rs_raw) if rs_raw else ""
+    sec_short = abreviar_modelo_router(sec_canon) if sec_canon else ""
+
+    try:
+        eff_count = max(int(cantidad_routers or 1), 2 if sec_canon else 1)
+    except Exception:
+        eff_count = 2 if sec_canon else 1
+
+    if not sec_short:
+        tm = str(tipo_mesh or "").strip().upper()
+        tag = f"Sec. {tm}" if tm and tm not in ("NO", "N/A", "-") else "Sec. sin modelo"
+        if eff_count > 2:
+            return f"{p_short} + {eff_count - 1}x {tag}"
+        return f"{p_short} + {tag}"
+
+    if sec_short.upper() == p_short.upper():
+        return f"{eff_count}x {p_short}"
+
+    if eff_count > 2:
+        return f"{p_short} + {eff_count - 1}x {sec_short}"
+    return f"{p_short} + {sec_short}"
+
+
+def inferir_categoria_segunda_zona(observacion="", producto=""):
+    """
+    Intenta deducir la categoría ('VENTA', 'COMODATO', 'ALQUILER') desde observación o plan.
+    """
+    obs = str(observacion or "").upper()
+    prod = str(producto or "").upper()
+
+    if any(k in obs for k in ("VENTA", "COMPRA", "DIFIERA", "DIFERIR", "ABONO", "PAGO ROUTER", "CANCELA ROUTER")):
+        return "VENTA"
+    if "ALQUILER" in obs or "ALQUILER DE ROUTER" in prod:
+        return "ALQUILER"
+    if any(k in obs for k in ("COMODATO", "PRESTAMO", "PRÉSTAMO", "CROSSELLING")):
+        return "COMODATO"
+    return None
+
 

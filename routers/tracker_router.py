@@ -17,26 +17,11 @@ def now_ms():
     return int(time.time() * 1000)
 
 def obtener_usuario_autenticado():
-    token = request.headers.get('Authorization')
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-        if user:
-            role = user.get('role') or user.get('rol') or user.get('user_role')
-            return {
-                'id_usuario': user.get('sub') or user.get('id_usuario'),
-                'username': user.get('username') or user.get('nombre'),
-                'role': role
-            }
-    if 'user_id' in session:
-        return {
-            'id_usuario': session['user_id'],
-            'username': session.get('user_name'),
-            'role': session.get('user_role') or session.get('rol')
-        }
-    return None
+    from utils_permisos import get_authenticated_user_with_permissions
+    return get_authenticated_user_with_permissions()
 
 def es_administrador(usuario):
+    from utils_permisos import has_any_permission
     if not usuario:
         # Verificar también si viene el Bearer token de admin de Tracker
         auth_header = request.headers.get('Authorization')
@@ -45,8 +30,7 @@ def es_administrador(usuario):
             if hmac.compare_digest(digest(token_recibido), digest(ADMIN_TOKEN_DEFAULT)):
                 return True
         return False
-    user_role = str(usuario.get('role') or usuario.get('rol') or '').upper()
-    return user_role in ('ADMIN', 'SUPERADMIN', 'ASESOR', 'CALIDAD', 'BODEGA', 'ATC', 'ATC_AUDITOR', 'SUPERVISOR_ATC', 'AUDITOR', 'CALLCENTER', 'COORDINADOR')
+    return has_any_permission(usuario, ['tracker-pmt', 'mapa-tecnicos'])
 
 def validar_credencial_dispositivo(cursor, auth_header):
     if not auth_header or not auth_header.startswith("Bearer "):

@@ -867,44 +867,91 @@
   box-shadow: 0 1px 4px rgba(239, 68, 68, 0.3);
 }
 
-/* Conectores de Movilización / Traslado entre visitas */
+/* Conectores divididos entre visitas (altura pareja con tarjetas: Gris = Espera / Ámbar = En Camino) */
 .crono-travel-pill {
   position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  height: 22px;
-  background: rgba(248, 250, 252, 0.9);
+  top: 8px;
+  bottom: 8px;
+  background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
   border: 1px dashed #cbd5e1;
-  border-radius: 12px;
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 6px;
-  font-size: 0.65rem;
+  padding: 4px 6px;
+  font-size: 0.72rem;
   font-weight: 700;
   color: #64748b;
-  z-index: 3;
+  z-index: 2;
   pointer-events: auto;
   cursor: default;
-  white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   box-sizing: border-box;
   transition: all 0.15s ease;
 }
 
+.crono-travel-pill.is-wait,
+.crono-travel-pill.is-est {
+  background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+  border: 1px dashed #cbd5e1;
+  color: #64748b;
+}
+
+.crono-travel-pill.is-amber {
+  background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+  border: 1.5px solid #f59e0b;
+  color: #92400e;
+  box-shadow: 0 2px 6px rgba(245, 158, 11, 0.16);
+  z-index: 3;
+}
+
 .crono-travel-pill:hover {
-  background: #ffffff;
-  border-color: #94a3b8;
-  color: #0f172a;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.1);
   z-index: 11;
 }
 
+.crono-travel-pill.is-wait:hover,
+.crono-travel-pill.is-est:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #334155;
+}
+
+.crono-travel-pill.is-amber:hover {
+  background: linear-gradient(135deg, #fde68a 0%, #fcd34d 100%);
+  border-color: #d97706;
+  color: #78350f;
+}
+
 .crono-travel-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  max-width: 100%;
+  overflow: hidden;
+  text-align: center;
+  line-height: 1.15;
+}
+
+.crono-travel-main {
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-weight: 800;
+  font-size: 0.72rem;
+}
+
+.crono-travel-sub {
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.63rem;
+  font-weight: 700;
+  opacity: 0.85;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
 }
 
 /* Tirador derecho para extender / acortar duración en progreso */

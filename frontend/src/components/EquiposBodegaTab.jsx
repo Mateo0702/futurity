@@ -163,7 +163,6 @@ export default function EquiposBodegaTab({ token: tokenProp } = {}) {
       { id_router: 12, nombre: 'Router Huawei AX3' },
       { id_router: 14, nombre: 'Router Huawei AX2' },
       { id_router: 15, nombre: 'ROUTER MERCUSYS MR70X' },
-      { id_router: 3, nombre: 'TPLINK WIFI 6' },
       { id_router: 17, nombre: 'Router Tp-Link Archer AX10' },
       { id_router: 16, nombre: 'Router TPLink 840n' },
       { id_router: 6, nombre: 'MIKROTIK' },

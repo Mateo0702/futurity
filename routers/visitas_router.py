@@ -2,36 +2,22 @@ import os
 import secrets
 from flask import Blueprint, request, redirect, url_for, session, jsonify, flash
 from db_config import get_db_connection
-from utils import normalizar_horario_texto 
+from utils import normalizar_horario_texto, sincronizar_direccion_con_coordenadas
+from utils_permisos import get_authenticated_user_with_permissions, has_permission, has_any_permission
 from datetime import date
 
 visitas_bp = Blueprint('visitas', __name__)
 
 def obtener_usuario_visitas():
-    token = request.headers.get('Authorization')
-    if token and token.startswith("Bearer "):
-        from utils_jwt import verify_token
-        user = verify_token(token)
-        if user:
-            return {
-                'id_usuario': user.get('sub') or user.get('id_usuario'),
-                'user_name': user.get('username') or user.get('nombre'),
-                'user_role': user.get('role') or user.get('rol')
-            }
-    if 'user_id' in session:
-        return {
-            'id_usuario': session['user_id'],
-            'user_name': session.get('user_name'),
-            'user_role': session.get('user_role')
-        }
-    return None
+    return get_authenticated_user_with_permissions()
 
 @visitas_bp.route('/api/visitas', methods=['POST'])
 def registrar_visita():
-    # Protección de sesión y rol
-    if 'user_id' not in session:
+    # Protección de sesión y permiso
+    usuario_perm = get_authenticated_user_with_permissions()
+    if not usuario_perm:
         return redirect(url_for('login'))
-    if session.get('user_role') not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'ATC_AUDITOR']:
+    if not has_permission(usuario_perm, 'registro'):
         flash('No tienes permiso para registrar visitas.', 'danger')
         return redirect(url_for('dashboard'))
 
@@ -68,7 +54,7 @@ def registrar_visita():
         dir_texto = request.form.get('direccion', '')
         lat = request.form.get('latitud', '').strip()
         lon = request.form.get('longitud', '').strip()
-        direccion_completa = f"{dir_texto} ({lat}, {lon})" if lat and lon else dir_texto
+        direccion_completa = sincronizar_direccion_con_coordenadas(dir_texto, lat, lon)
         
         try:
             lat_val = float(lat) if lat else None
@@ -336,7 +322,7 @@ def reagendar_visita(id_visita):
     usuario = obtener_usuario_visitas()
     if not usuario:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
-    if usuario.get('user_role') not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
+    if not has_permission(usuario, 'visitas.gestionar'):
         return jsonify({"status": "error", "message": "No tienes permiso para reagendar visitas."}), 403
 
     payload = request.get_json(silent=True) or {}
@@ -457,7 +443,7 @@ def cancelar_visita(id_visita):
     usuario = obtener_usuario_visitas()
     if not usuario:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
-    if usuario.get('user_role') not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
+    if not has_permission(usuario, 'visitas.gestionar'):
         return jsonify({"status": "error", "message": "No tienes permiso para cancelar visitas."}), 403
     
     estado_cancelacion = request.form.get('estado_cancelacion')
@@ -496,12 +482,181 @@ def _append_historial_movimiento(old_hist, usuario, texto):
     return "\n".join(lineas[-15:])
 
 
+@visitas_bp.route('/api/visitas/soluciones_catalogo', methods=['GET'])
+def obtener_catalogo_soluciones_visitas():
+    usuario = obtener_usuario_visitas()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    conexion = get_db_connection()
+    cursor = conexion.cursor(dictionary=True)
+    try:
+        cursor.execute("SELECT nombre FROM catalogo_soluciones WHERE activo = TRUE ORDER BY nombre ASC")
+        soluciones = [r['nombre'] for r in (cursor.fetchall() or []) if r.get('nombre')]
+        return jsonify({"status": "success", "soluciones": soluciones})
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
+@visitas_bp.route('/api/visitas/<int:id_visita>/resolver_atascada', methods=['POST'])
+def resolver_visita_atascada(id_visita):
+    """Permite a Call Center / Admin desbloquear (regresar a PENDIENTE) o cerrar administrativamente una visita atascada en EN_RUTA / EN_PROGRESO / EN_SITIO."""
+    usuario = obtener_usuario_visitas()
+    if not usuario:
+        return jsonify({"status": "error", "message": "No autorizado"}), 401
+    if not has_permission(usuario, 'visitas.gestionar'):
+        return jsonify({"status": "error", "message": "No tienes permiso para desbloquear o cerrar visitas atascadas."}), 403
+
+    payload = request.get_json(silent=True)
+    if payload is None:
+        payload = request.form
+
+    accion = str(payload.get('accion') or '').strip().upper()
+    if accion not in ('REGRESAR_PENDIENTE', 'CIERRE_ADMIN'):
+        return jsonify({"status": "error", "message": "Acción inválida. Usa REGRESAR_PENDIENTE o CIERRE_ADMIN."}), 400
+
+    conexion = get_db_connection()
+    cursor = conexion.cursor(dictionary=True)
+    try:
+        from datetime import datetime, timedelta
+        cursor.execute("""
+            SELECT id_visita, estado, fecha_programada, hora_en_ruta, hora_inicio_visita,
+                   tecnico_principal, tecnico_cierre, historial_movimientos
+            FROM visitas_tecnicas
+            WHERE id_visita = %s
+        """, (id_visita,))
+        vis = cursor.fetchone()
+        if not vis:
+            return jsonify({"status": "error", "message": "Visita no encontrada."}), 404
+
+        estado_actual = str(vis.get('estado') or '').strip().upper()
+        if estado_actual not in ('EN_RUTA', 'EN_PROGRESO', 'EN_SITIO'):
+            return jsonify({
+                "status": "error",
+                "message": f"Solo se pueden resolver visitas en EN_RUTA, EN_PROGRESO o EN_SITIO (estado actual: {estado_actual})."
+            }), 400
+
+        old_hist = vis.get('historial_movimientos') or ''
+        fecha_prog = vis.get('fecha_programada')
+
+        if accion == 'REGRESAR_PENDIENTE':
+            nuevo_hist = _append_historial_movimiento(
+                old_hist,
+                usuario,
+                f"Desbloqueada a PENDIENTE desde {estado_actual} ({fecha_prog})."
+            )
+            cursor.execute("""
+                UPDATE visitas_tecnicas
+                SET estado = 'PENDIENTE',
+                    hora_en_ruta = NULL,
+                    hora_inicio_visita = NULL,
+                    historial_movimientos = %s
+                WHERE id_visita = %s
+            """, (nuevo_hist, id_visita))
+            conexion.commit()
+            return jsonify({
+                "status": "success",
+                "message": "Visita devuelta a estado PENDIENTE exitosamente.",
+                "id_visita": id_visita,
+                "nuevo_estado": "PENDIENTE"
+            })
+
+        # CIERRE_ADMIN
+        solucion_tecnico = str(payload.get('solucion_tecnico') or '').strip()
+        if not solucion_tecnico:
+            return jsonify({"status": "error", "message": "Debes seleccionar una solución técnica para el cierre administrativo."}), 400
+
+        observacion_tecnico = str(payload.get('observacion_tecnico') or '').strip() or 'Cierre administrativo desde Atlas por visita sin finalizar en campo.'
+        try:
+            min_ruta = max(0, int(payload.get('min_ruta') if payload.get('min_ruta') not in (None, '') else 15))
+        except Exception:
+            return jsonify({"status": "error", "message": "Minutos en camino inválidos."}), 400
+        try:
+            min_trabajo = max(0, int(payload.get('min_trabajo') if payload.get('min_trabajo') not in (None, '') else 30))
+        except Exception:
+            return jsonify({"status": "error", "message": "Minutos de trabajo inválidos."}), 400
+
+        def _parse_dt(val):
+            if isinstance(val, datetime):
+                return val
+            if not val:
+                return None
+            txt = str(val).strip().replace('T', ' ')[:19]
+            for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M'):
+                try:
+                    return datetime.strptime(txt, fmt)
+                except Exception:
+                    pass
+            return None
+
+        t_ruta = _parse_dt(vis.get('hora_en_ruta'))
+        t_inicio_orig = _parse_dt(vis.get('hora_inicio_visita'))
+
+        if t_ruta is None:
+            if t_inicio_orig is not None:
+                t_ruta = t_inicio_orig - timedelta(minutes=min_ruta)
+            else:
+                try:
+                    fecha_base = fecha_prog if hasattr(fecha_prog, 'year') else datetime.strptime(str(fecha_prog)[:10], '%Y-%m-%d').date()
+                except Exception:
+                    fecha_base = date.today()
+                t_ruta = datetime(fecha_base.year, fecha_base.month, fecha_base.day, 17, 0, 0)
+
+        t_inicio = t_ruta + timedelta(minutes=min_ruta)
+        t_fin = t_inicio + timedelta(minutes=min_trabajo)
+
+        tec_cierre = (vis.get('tecnico_cierre') or '').strip() or (vis.get('tecnico_principal') or '').strip() or 'ADMIN'
+        nuevo_hist = _append_historial_movimiento(
+            old_hist,
+            usuario,
+            f"Cierre Admin. desde {estado_actual}: {solucion_tecnico} ({min_ruta}m ruta / {min_trabajo}m trab.)."
+        )
+
+        cursor.execute("""
+            UPDATE visitas_tecnicas
+            SET estado = 'FINALIZADA',
+                hora_en_ruta = %s,
+                hora_inicio_visita = %s,
+                hora_fin_visita = %s,
+                solucion_tecnico = %s,
+                observacion_tecnico = %s,
+                tecnico_cierre = %s,
+                firma_cliente = COALESCE(NULLIF(firma_cliente, ''), 'SIN_FIRMA: Otros (Cierre Administrativo)'),
+                historial_movimientos = %s
+            WHERE id_visita = %s
+        """, (
+            t_ruta.strftime('%Y-%m-%d %H:%M:%S'),
+            t_inicio.strftime('%Y-%m-%d %H:%M:%S'),
+            t_fin.strftime('%Y-%m-%d %H:%M:%S'),
+            solucion_tecnico,
+            observacion_tecnico,
+            tec_cierre,
+            nuevo_hist,
+            id_visita
+        ))
+        conexion.commit()
+        return jsonify({
+            "status": "success",
+            "message": f"Visita cerrada administrativamente ({min_ruta} min ruta / {min_trabajo} min trabajo).",
+            "id_visita": id_visita,
+            "nuevo_estado": "FINALIZADA"
+        })
+    except Exception as e:
+        print(f"Error al resolver visita atascada: {e}")
+        return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        cursor.close()
+        conexion.close()
+
+
 @visitas_bp.route('/api/visitas/<int:id_visita>/reasignar', methods=['POST'])
 def reasignar_tecnicos(id_visita):
     usuario = obtener_usuario_visitas()
     if not usuario:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
-    if usuario.get('user_role') not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
+    if not has_permission(usuario, 'visitas.gestionar'):
         return jsonify({"status": "error", "message": "No tienes permiso para reasignar técnicos."}), 403
     
     nuevo_principal = request.form.get('tecnico_principal')
@@ -612,7 +767,7 @@ def restaurar_horario_visita(id_visita):
     usuario = obtener_usuario_visitas()
     if not usuario:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
-    if usuario.get('user_role') not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
+    if not has_permission(usuario, 'visitas.gestionar'):
         return jsonify({"status": "error", "message": "No tienes permiso para restaurar horarios."}), 403
 
     conexion = get_db_connection()
@@ -891,7 +1046,7 @@ def guardar_almuerzo_cronograma():
     usuario = obtener_usuario_visitas()
     if not usuario:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
-    if usuario.get('user_role') not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
+    if not has_permission(usuario, 'visitas.gestionar'):
         return jsonify({"status": "error", "message": "Sin permiso"}), 403
 
     data = request.get_json(silent=True) or request.form
@@ -944,7 +1099,7 @@ def extender_horario_visita(id_visita):
     usuario = obtener_usuario_visitas()
     if not usuario:
         return jsonify({"status": "error", "message": "No autorizado"}), 401
-    if usuario.get('user_role') not in ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'AUDITOR', 'ATC_AUDITOR', 'SUPERVISOR_ATC']:
+    if not has_permission(usuario, 'visitas.gestionar'):
         return jsonify({"status": "error", "message": "Sin permiso"}), 403
 
     data = request.get_json(silent=True) or request.form

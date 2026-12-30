@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { AnimatedTabPill } from './ui/MotionPrimitives';
+import { hasTabPermission, hasActionPermission } from '../utils/permissions';
 
 function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLogout, onSwitchToTecnico }) {
   const [collapsed, setCollapsed] = useState(() => {
@@ -64,45 +65,10 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
       .catch(err => console.error("Error al verificar técnico mixto:", err));
   }, [user]);
 
-  const isVisible = (tab) => {
-    if (tab === 'visitas') {
-      return ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'ATC_AUDITOR', 'SUPERVISOR_ATC', 'AUDITOR', 'BODEGA'].includes(role);
-    }
-    if (tab === 'mapa-tecnicos' || tab === 'tracker-pmt') {
-      return ['ADMIN', 'ASESOR', 'CALIDAD', 'BODEGA'].includes(role);
-    }
-    if (tab === 'registro') {
-      return ['ADMIN', 'ASESOR', 'CALIDAD'].includes(role);
-    }
-    if (tab === 'registro-atencion') {
-      return false;
-    }
-    if (tab === 'buscar-cliente') {
-      return ['ADMIN', 'ASESOR', 'ATC', 'ATC_AUDITOR', 'SUPERVISOR_ATC', 'AUDITOR', 'CALIDAD', 'BODEGA'].includes(role);
-    }
-    if (tab === 'metricas') {
-      return ['ADMIN', 'ASESOR', 'CALIDAD', 'ATC', 'ATC_AUDITOR', 'SUPERVISOR_ATC', 'AUDITOR'].includes(role);
-    }
-    if (tab === 'reportes') {
-      return ['ADMIN', 'ASESOR', 'AUDITOR'].includes(role);
-    }
-    if (tab === 'control-calidad') {
-      return ['ADMIN', 'CALIDAD', 'AUDITOR'].includes(role);
-    }
-    if (tab === 'auditoria-atc') {
-      return ['ADMIN', 'ATC_AUDITOR', 'SUPERVISOR_ATC', 'AUDITOR'].includes(role);
-    }
-    if (tab === 'inventario') {
-      return ['ADMIN', 'BODEGA'].includes(role);
-    }
-    if (tab === 'asignacion-busetas') {
-      return ['ADMIN', 'ASESOR', 'BODEGA'].includes(role);
-    }
-    if (tab === 'usuarios') {
-      return ['ADMIN', 'ASESOR'].includes(role);
-    }
-    return false;
-  };
+  const isVisible = (tab) => hasTabPermission(user, tab);
+  const canSwitchArea = hasActionPermission(user, 'visitas.area_switcher');
+  const canRastrearSn = hasActionPermission(user, 'inventario.rastrear_sn');
+  const canManageAccounts = hasActionPermission(user, 'usuarios.gestionar_cuentas');
 
   // SN Quick Tracker State (Rol ADMIN y BODEGA)
   const [snQuery, setSnQuery] = useState('');
@@ -208,7 +174,7 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
     {
       id: 'usuarios',
       icon: 'fa-users-gear',
-      label: role === 'ADMIN' ? 'Usuarios y Técnicos' : 'Recordatorios y Bloqueos'
+      label: canManageAccounts ? 'Usuarios y Técnicos' : 'Recordatorios y Bloqueos'
     }
   ];
 
@@ -235,8 +201,8 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
         </button>
       </div>
 
-      {/* Conmutador de Área Operativa (Oculto para CALIDAD) */}
-      {role !== 'CALIDAD' && (
+      {/* Conmutador de Área Operativa */}
+      {(canSwitchArea || role !== 'CALIDAD') && (
         <div className="sidebar-area-selector" style={{ padding: '10px 20px', borderBottom: '1px solid rgba(255,255,255,0.08)', marginBottom: '10px' }}>
           {!collapsed && (
             <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#a1a1aa', marginBottom: '6px', fontWeight: 700 }}>
@@ -244,7 +210,7 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
             </div>
           )}
 
-          {['ADMIN', 'ASESOR', 'ATC', 'AUDITOR', 'BODEGA'].includes(role) ? (
+          {canSwitchArea ? (
             <div className="segmented-control" id="area-switcher" style={{ height: collapsed ? '0px' : 'auto', overflow: 'hidden', opacity: collapsed ? 0 : 1, transition: 'all 0.2s ease' }}>
               <div
                 className="segmented-slider"
@@ -278,8 +244,8 @@ function Sidebar({ user, activeTab, onTabChange, activeArea, onAreaChange, onLog
         </div>
       )}
 
-      {/* Buscador Rápido de SN (Sólo ADMIN y BODEGA) */}
-      {['ADMIN', 'BODEGA'].includes(role) && (
+      {/* Buscador Rápido de SN */}
+      {canRastrearSn && (
         <div style={{ padding: collapsed ? '0 10px 10px 10px' : '0 18px 12px 18px', borderBottom: '1px solid rgba(255,255,255,0.08)', marginBottom: '10px' }}>
           {!collapsed ? (
             <div>

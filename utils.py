@@ -388,3 +388,21 @@ def son_mismo_cliente(nombre1, nombre2):
         
     return False
 
+
+_COORDS_PARENS_RE = re.compile(r'\s*\(\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+\s*\)')
+
+
+def sincronizar_direccion_con_coordenadas(direccion, lat, lon):
+    """
+    Reemplaza cualquier par de coordenadas decimales previo entre paréntesis
+    en `direccion` cuando existen `lat` y `lon` válidos.
+    """
+    raw_dir = str(direccion or '').strip()
+    lat_s = str(lat).strip() if lat is not None else ''
+    lon_s = str(lon).strip() if lon is not None else ''
+    if not (lat_s and lon_s):
+        return raw_dir
+    dir_limpia = _COORDS_PARENS_RE.sub('', raw_dir).strip()
+    return f"{dir_limpia} ({lat_s}, {lon_s})" if dir_limpia else f"({lat_s}, {lon_s})"
+
+
